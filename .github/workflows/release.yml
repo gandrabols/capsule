@@ -1,0 +1,117 @@
+name: Release
+
+# A tag like v2.7.0 builds Capsule, signs it (once SignPath is set up) and publishes the release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  RUSTC_BOOTSTRAP: "1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 python3-pil python3-numpy
+          rustup toolchain install stable --profile minimal --component rust-src
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build Capsule
+        run: cargo build --release --bin Ostrov
+
+      # --- signing the program itself (runs only when SignPath is configured) ---
+      - name: Upload program for signing
+        id: app
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: capsule-app
+          path: target/x86_64-pc-windows-gnu/release/Ostrov.exe
+      - name: Sign program
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: capsule
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.app.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-app
+      - name: Use signed program
+        if: env.SIGNPATH_API_TOKEN != ''
+        run: cp signed-app/Ostrov.exe target/x86_64-pc-windows-gnu/release/Ostrov.exe
+
+      - name: Build installer
+        run: |
+          python3 tools/payload.py
+          cargo build --release --bin setup
+          mkdir -p dist
+          cp target/x86_64-pc-windows-gnu/release/setup.exe dist/Capsule-Setup.exe
+
+      # --- signing the installer ---
+      - name: Upload installer for signing
+        id: setup
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: capsule-setup
+          path: dist/Capsule-Setup.exe
+      - name: Sign installer
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: capsule
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: setup
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+      - name: Use signed installer
+        if: env.SIGNPATH_API_TOKEN != ''
+        run: cp signed-setup/Capsule-Setup.exe dist/Capsule-Setup.exe
+
+      - name: Checksum
+        run: cd dist && sha256sum Capsule-Setup.exe | tee Capsule-Setup.exe.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Capsule-Setup
+          path: dist/*
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          notes="docs/releases/${tag}.md"
+          [ -f "$notes" ] || notes="docs/releases/default.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/Capsule-Setup.exe dist/Capsule-Setup.exe.sha256 --clobber
+          else
+            gh release create "$tag" dist/Capsule-Setup.exe dist/Capsule-Setup.exe.sha256 --title "Capsule ${tag#v}" --notes-file "$notes"
+          fi

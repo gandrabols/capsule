@@ -1,0 +1,9 @@
+[build]
+target = "x86_64-pc-windows-gnu"
+[unstable]
+build-std = ["std","panic_abort"]
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+rustflags = ["-Z","mutable-noalias=no","-C","target-feature=+crt-static","-C","link-args=-static -mwindows"]
+[env]
+RUSTC_BOOTSTRAP = "1"

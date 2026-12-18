@@ -1,0 +1,122 @@
+// Self-check: renders every state of the island to raw images without opening a window.
+use crate::app::*; use crate::bus::*; use crate::gfx::*; use crate::{icons, media};
+use windows::Win32::System::Com::*;
+
+pub fn run(a: &[String]) {
+    unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
+    let dir = &a[0]; let s: f32 = a.get(2).and_then(|x| x.parse().ok()).unwrap_or(1.5);
+    let (w, h) = ((WW * s) as u32, (WH * s) as u32);
+    let log = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")) { let _ = writeln!(f, "{m}"); } };
+    let mut g = match Gfx::new(None, w, h, s) { Ok(g) => g, Err(e) => { log(format!("gfx: {e:?}")); return } };
+    if let Ok((bw, bh, px)) = std::fs::read(&a[1]).map_err(|_| windows::core::Error::empty()).and_then(|b| media::decode(&b, 4000)) { if let Err(e) = g.set_backdrop_pixels(bw, bh, &px) { log(format!("bg {e:?}")); } }
+    let cfg = Cfg { city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
+    let mut cfg = cfg; if a.get(3).map(|x| x == "mk").unwrap_or(false) { cfg.autohide = false; }
+    let mut p = App::new(g, cfg, Links { media: None, audio: None, sys: None, desk: None });
+    p.now = Now { y: 2026, mo: 12, d: 17, wd: 3, h: 22, mi: 9 };
+    p.audio = Audio { vol: 0.62, has_mic: true, device: "Наушники".into(), ..Default::default() };
+    p.stats = Stats { cpu: 0.23, ram: 0.58, disk: 0.81, down: 2.4e6, up: 180e3, ..Default::default() };
+    p.weather = Weather { ok: true, city: "Лион".into(), temp: 6.4, feels: 3.8, code: 2, day: false, days: vec![("2026-12-17".into(), 2, 8., 2.), ("2026-12-18".into(), 61, 9., 4.), ("2026-12-19".into(), 3, 7., 1.), ("2026-12-20".into(), 71, 2., -3.)], err: String::new() };
+    let mk = |n: &str, c: Cat| Item { name: n.into(), low: n.to_lowercase(), path: format!("C:\\{n}"), cat: c, thumb: matches!(c, Cat::Images | Cat::Design | Cat::Video) };
+    let mut v = vec![];
+    for n in ["Discord", "Photoshop", "Illustrator", "Sublime Text", "CapCut", "Zoom Workplace", "Microsoft Edge", "PDF Editor"] { v.push(mk(n, Cat::Apps)) }
+    for n in ["GeForce NOW", "Minecraft"] { v.push(mk(n, Cat::Games)) }
+    for n in ["Французский", "ролики", "фильмы", "Новая папка", "Telegram", "TempProjects", "EnglishGame"] { v.push(mk(n, Cat::Folders)) }
+    for n in ["Тетрадь.pdf", "Книга.pdf", "Французский 30 дней.pdf", "Новый текстовый документ.txt"] { v.push(mk(n, Cat::Docs)) }
+    for n in ["Flowers.psd", "Обложка.ai"] { v.push(mk(n, Cat::Design)) }
+    for n in ["1.jpg", "HOLO.png", "Закат на море.heic"] { v.push(mk(n, Cat::Images)) }
+    for n in ["клип.mp4"] { v.push(mk(n, Cat::Video)) }
+    for n in ["index.html"] { v.push(mk(n, Cat::Code)) }
+    for n in ["Архив.zip"] { v.push(mk(n, Cat::Archives)) }
+    for n in ["Этот компьютер", "Корзина"] { v.push(mk(n, Cat::System)) }
+    p.desk = v;
+    // made-up colourful icons
+    for (i, it) in p.desk.clone().iter().enumerate() { if i % 5 != 4 { let t = i as f32 * 1.3; let (iw, ih) = if it.thumb { (96, 64) } else { (96, 96) }; let mut px = vec![0u8; iw * ih * 4]; for y in 0..ih { for x in 0..iw { let c = |k: f32| ((0.5 + 0.45 * (t + k + y as f32 / 70.).sin()) * 255.) as u8; let (dx, dy) = ((x as f32 - 47.5).abs() - 28., (y as f32 - 47.5).abs() - 28.); let d = (dx.max(0.).powi(2) + dy.max(0.).powi(2)).sqrt(); let o = if it.thumb || d < 19. { 255 } else { 0 }; if o > 0 { let q = (y * iw + x) * 4; px[q] = c(0.); px[q + 1] = c(2.1); px[q + 2] = c(4.2); px[q + 3] = 255; } } } p.event(Ev::Icon(it.path.clone(), Some((iw as u32, ih as u32, px)))); } }
+    if a.get(3).map(|x| x == "live").unwrap_or(false) {
+        // real services, no window
+        let (tx, rx) = std::sync::mpsc::channel(); let bus = Bus { tx, hwnd: 0 };
+        p.l = Links { media: None, audio: Some(crate::audio::start(bus.clone())), sys: Some(crate::sys::start(bus.clone(), "Лион".into())), desk: Some(crate::desk::start(bus.clone())) };
+        p.desk.clear(); p.set_open(true); p.go(Tab::Desk); p.demo_settle();
+        let t = std::time::Instant::now();
+        while t.elapsed().as_secs() < 9 {
+            while let Ok(e) = rx.recv_timeout(std::time::Duration::from_millis(30)) {
+                match &e { Ev::Desk(v) => for i in v { log(format!("{:?} {} <- {}", i.cat, i.name, i.path)) }, Ev::Apps(v) => log(format!("apps {}", v.len())), Ev::Stats(s) => log(format!("cpu {:.2} ram {:.2} disk {:.2} net {:.0}", s.cpu, s.ram, s.disk, s.down)), Ev::Weather(w) => log(format!("{w:?}")), Ev::Icon(n, i) => log(format!("icon {n} {:?}", i.as_ref().map(|x| (x.0, x.1)))), Ev::Audio(a, _) => log(format!("vol {} {}", a.vol, a.device)), _ => {} }
+                p.event(e);
+            }
+            let _ = p.frame(0.03);
+        }
+        if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/live_{w}x{h}.bgra"), b); }
+        return;
+    }
+    let mut n = 0;
+    let mut save = |p: &mut App, name: &str| {
+        p.demo_settle(); let mut t = 0.;
+        for _ in 0..40 { if let Err(e) = p.frame(0.03) { log(format!("{name}: {e:?}")); return } t += 0.03; } let _ = t;
+        match p.g.readback() { Ok(b) => { let _ = std::fs::write(format!("{dir}/{n:02}_{name}_{w}x{h}.bgra", n = n), b); } Err(e) => log(format!("{name}: {e:?}")) }
+        n += 1; log(format!("{name} ok"));
+    };
+    save(&mut p, "idle");
+    p.demo_timer(734.); save(&mut p, "idle_timer"); 
+    let mut art = vec![0u8; 256 * 256 * 4];
+    for y in 0..256usize { for x in 0..256usize { let (fx, fy) = (x as f32 / 255., y as f32 / 255.); let d = ((fx - 0.62).powi(2) + (fy - 0.42).powi(2)).sqrt(); let s = (1. - (d - 0.2) * 60.).clamp(0., 1.); let o = (y * 256 + x) * 4; let m = |a: f32, b: f32| ((a + (b - a) * s) * 255.) as u8; art[o] = m(0.35 + 0.3 * fy, 0.55); art[o + 1] = m(0.12 + 0.2 * fx, 0.78); art[o + 2] = m(0.45 + 0.5 * fy, 1.0); art[o + 3] = 255; } }
+    let acc = media::accent(&art);
+    p.event(Ev::Art(1, Some((256, 256, art, acc))));
+    p.media = Media { on: true, playing: true, title: "Ночной поезд на юг".into(), artist: "Тихий Берег".into(), app: "Spotify".into(), pos: 83., dur: 214., at: Some(std::time::Instant::now()), can_seek: true, can_next: true, can_prev: true, sessions: 2, art_id: 1 };
+    p.demo_media(false); save(&mut p, "media_timer");
+    p.demo_media(true); save(&mut p, "peek"); p.demo_media(false);
+    p.toast(Toast::Volume, 100.); save(&mut p, "volume");
+    p.toast(Toast::Lang("RU".into(), "Русский".into()), 100.); save(&mut p, "lang");
+    p.toast(Toast::Device("AirPods Pro".into()), 100.); save(&mut p, "device");
+    p.dropping = true; p.inp.m = (300., 40.); save(&mut p, "drop"); p.dropping = false;
+    p.toast(Toast::TimerDone, 100.); save(&mut p, "done");
+    p.cfg.dock = Some(p.desk.iter().take(4).map(|i| (i.name.clone(), i.path.clone())).collect());
+    p.set_open(true); save(&mut p, "home");
+    p.dropping = true; p.inp.m = (200., 300.); save(&mut p, "home_drop"); p.dropping = false;
+    p.cfg.dock = Some(p.desk.iter().take(9).map(|i| (i.name.clone(), i.path.clone())).collect()); save(&mut p, "home_full"); p.cfg.dock = Some(p.desk.iter().take(4).map(|i| (i.name.clone(), i.path.clone())).collect());
+    p.demo_day((2026, 12, 18)); save(&mut p, "day"); p.demo_day((2026, 12, 22)); save(&mut p, "day_empty"); p.set_open(false); p.toast(Toast::Note("Префектура, к 10:00, взять паспорт  +1".into()), 100.); save(&mut p, "note_toast"); p.set_open(true);
+    p.go(Tab::Desk); save(&mut p, "desk");
+    let sh = p.cfg.shelf.clone(); p.cfg.shelf.clear(); p.go(Tab::Shelf); save(&mut p, "shelf_empty");
+    p.dropping = true; save(&mut p, "shelf_drop"); p.dropping = false;
+    p.cfg.shelf = vec![r"C:\Users\Admin\Documents\Работа".into(), r"C:\Users\Admin\Downloads".into(), r"D:\Фото\2026".into(), r"C:\Users\Admin\Documents\Счёт EDF.pdf".into(), r"C:\Users\Admin\Desktop\Проекты".into(), r"C:\Users\Admin\Music".into(), r"E:\Игры".into(), r"C:\Users\Admin\Documents\Резюме.docx".into(), r"C:\Users\Admin\Videos\Отпуск.mp4".into(), r"C:\Users\Admin\Documents\Французский".into()];
+    p.go(Tab::Shelf); save(&mut p, "shelf"); p.cfg.shelf = sh;
+    p.clips = vec!["https://example.com/статья".into(), "Адрес: 12 rue de la Paix".into(), "Встреча в четверг в 18:30".into()];
+    p.demo_secs(12 * 60 + 35); p.go(Tab::Tools); save(&mut p, "tools");
+    p.demo_secs(83 * 60 + 5); p.inp.m = (450. - 380. + 18. + 110. + 30., 60. + 8. + 79. - 52.); p.inp.inside = true; save(&mut p, "tools_hover"); p.inp.inside = false;
+    p.demo_secs(25 * 60); p.demo_timer(734.); save(&mut p, "tools_run"); p.demo_secs(25 * 60);
+    p.go(Tab::Set); save(&mut p, "settings");
+    p.upd = Some(("2.7.0".into(), "https://x/Capsule-Setup.exe".into(), String::new())); p.upd_st = 3; save(&mut p, "settings_upd");
+    p.upd_st = 2; p.upd = None; p.set_open(false);
+    for i in 0..4u8 { p.tour = Some(i); p.toast(Toast::Tip(i), 100.); save(&mut p, &format!("tip{i}")); }
+    p.tour = None; p.toast(Toast::Update("2.7.0".into()), 100.); save(&mut p, "upd_toast"); p.toast = None; p.go(Tab::Set);
+    p.tr_open("Votre rendez-vous à la préfecture est confirmé pour le lundi 22 décembre à 10h. Merci de vous présenter avec votre passeport et un justificatif de domicile.");
+    p.acts.clear();
+    if let Some(t) = &mut p.tr { t.busy = false; t.from = "fr".into(); t.out = "Ваша запись в префектуру подтверждена на понедельник, 22 декабря, в 10:00. Пожалуйста, приходите с паспортом и подтверждением адреса проживания.".into(); }
+    save(&mut p, "translate");
+    if let Some(t) = &mut p.tr { t.busy = true; t.out.clear(); } save(&mut p, "translate_busy");
+    p.set_open(false); p.tr_open(""); p.acts.clear(); save(&mut p, "translate_empty"); p.set_open(false);
+    for (v, n) in [(0., "d0"), (0.1, "d10"), (0.5, "d50"), (1., "d100")] { p.cfg.tint = v; save(&mut p, n); }
+    p.cfg.visible = true; p.cfg.tint = 0.1; save(&mut p, "solid10"); p.cfg.visible = false; p.cfg.tint = 0.5;
+    // motion: frames of opening and of coming out from under the edge
+    {
+        p.go(Tab::Home); p.set_open(false); p.demo_settle();
+        p.set_open(true);
+        for i in 0..14 { let _ = p.frame(1. / 60.); let _ = p.frame(1. / 60.); if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/m{i:02}_open_{w}x{h}.bgra"), b); } }
+        p.set_open(false); p.media = Media::default(); p.reveal = false; let _ = p.frame(0.016); p.demo_settle(); let _ = p.frame(0.016); p.demo_settle(); p.reveal = true;
+        for i in 0..14 { let _ = p.frame(1. / 60.); let _ = p.frame(1. / 60.); if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/n{i:02}_drop_{w}x{h}.bgra"), b); } }
+        log("motion ok".into());
+    }
+    p.demo_search("фр"); save(&mut p, "search");
+    p.demo_search(""); p.media = Media::default(); p.weather = Weather::default(); p.cfg.city.clear(); p.clips.clear(); p.cfg.tasks.clear(); p.go(Tab::Home); save(&mut p, "home_empty");
+    let _ = icons::X;
+    // the container
+    let bgp = std::fs::read(&a[1]).ok().and_then(|b| media::decode(&b, 4000).ok());
+    let mut st = crate::stash::Stash::new(vec![], None);
+    let two: Vec<String> = vec![r"C:\Users\Admin\Desktop\Договор аренды.pdf".into(), r"C:\Users\Admin\Desktop\фото паспорта.jpg".into()];
+    let many: Vec<String> = ["Отчёт.docx", "Фото 1.jpg", "Фото 2.jpg", "Проект.psd", "Музыка", "Архив.zip", "Видео.mp4"].iter().map(|n| format!("C:\\Users\\Admin\\Desktop\\{n}")).collect();
+    let mut k = 90;
+    for (name, items, over) in [("stash_empty", vec![], false), ("stash_over", vec![], true), ("stash_two", two.clone(), false), ("stash_many", many, false), ("stash_add", two, true), ("stash_sel", vec![], false)] {
+        if name == "stash_sel" { st.items = ["Отчёт.docx", "Фото 1.jpg", "Фото 2.jpg", "Проект.psd", "Музыка"].iter().map(|n| format!("C:\\{n}")).collect(); st.sel = vec![st.items[1].clone(), st.items[2].clone()]; st.over = false; } else {
+        st.items = items; st.over = over; st.sel.clear(); }
+        match st.demo(s, bgp.as_ref()) { Some((w, h, px)) => { let _ = std::fs::write(format!("{dir}/{k:02}_{name}_{w}x{h}.bgra"), px); log(format!("{name} ok")); } None => log(format!("{name} failed")) }
+        k += 1;
+    }
+}

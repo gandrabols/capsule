@@ -1,0 +1,98 @@
+// Updates: the latest release on GitHub, downloaded, checked against its SHA-256 and installed quietly.
+use crate::bus::*;
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+use windows::core::*;
+use windows::Win32::Networking::WinHttp::*;
+use windows::Win32::Security::Cryptography::*;
+
+pub const REPO: &str = "gandrabols/capsule";
+pub enum Cmd { Check, Download(String, String) }
+
+/// "2.10.1" > "2.9.0"
+pub fn newer(a: &str, b: &str) -> bool {
+    let p = |s: &str| s.trim_start_matches('v').split(['.', '-']).take(3).map(|x| x.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    p(a) > p(b)
+}
+
+pub fn start(bus: Bus) -> Sender<Cmd> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        // the first look a little after start, then twice a day
+        let mut next = Instant::now() + Duration::from_secs(25);
+        loop {
+            let wait = next.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(wait) {
+                Ok(Cmd::Check) => { check(&bus); next = Instant::now() + Duration::from_secs(12 * 3600); }
+                Ok(Cmd::Download(url, sha)) => match download(&bus, &url, &sha) { Ok(p) => bus.send(Ev::UpdReady(p)), Err(e) => bus.send(Ev::UpdFail(e)) },
+                Err(RecvTimeoutError::Timeout) => { check(&bus); next = Instant::now() + Duration::from_secs(12 * 3600); }
+                Err(_) => return,
+            }
+        }
+    });
+    tx
+}
+
+fn check(bus: &Bus) {
+    let Some((_, b)) = get("api.github.com", &format!("/repos/{REPO}/releases/latest"), 1 << 20, &mut |_| {}) else { bus.send(Ev::UpdFail("Нет связи с GitHub".into())); return };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { bus.send(Ev::UpdFail("GitHub ответил непонятно".into())); return };
+    let tag = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    if tag.is_empty() { bus.send(Ev::Upd(None)); return }
+    let asset = v["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"].as_str().map(|n| n.ends_with("Setup.exe")).unwrap_or(false)).cloned());
+    match asset {
+        Some(a) if newer(&tag, env!("CARGO_PKG_VERSION")) => {
+            let url = a["browser_download_url"].as_str().unwrap_or("").to_string();
+            let sha = a["digest"].as_str().unwrap_or("").trim_start_matches("sha256:").to_lowercase();
+            bus.send(Ev::Upd(Some((tag, url, sha))));
+        }
+        _ => bus.send(Ev::Upd(None)),
+    }
+}
+
+fn download(bus: &Bus, url: &str, sha: &str) -> std::result::Result<String, String> {
+    let rest = url.strip_prefix("https://").ok_or("Странная ссылка")?;
+    let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).ok_or("Странная ссылка")?;
+    let mut last = 0.;
+    let (code, b) = get(host, &path, 200 << 20, &mut |p| { if p - last > 0.02 { last = p; bus.send(Ev::UpdProg(p)); } }).ok_or("Не получилось скачать")?;
+    if code != 200 || b.len() < 300_000 || &b[..2] != b"MZ" { return Err("Скачалось что-то не то".into()) }
+    // the file must be exactly the one GitHub lists for this release
+    if !sha.is_empty() && sha256(&b) != sha { return Err("Контрольная сумма не совпала".into()) }
+    let p = std::env::temp_dir().join("Capsule-Setup.exe");
+    std::fs::write(&p, &b).map_err(|e| e.to_string())?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
+pub fn sha256(b: &[u8]) -> String {
+    let mut out = [0u8; 32];
+    unsafe { let _ = BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, b, &mut out); }
+    out.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// GET over HTTPS (redirects followed), at most `max` bytes; reports progress 0..1 when the size is known.
+fn get(host: &str, path: &str, max: usize, prog: &mut dyn FnMut(f32)) -> Option<(u32, Vec<u8>)> {
+    unsafe {
+        let s = WinHttpOpen(w!("Capsule-Updater"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
+        if s.is_null() { return None }
+        let _ = WinHttpSetTimeouts(s, 8000, 8000, 15000, 30000);
+        let (h, p) = (wide(host), wide(path));
+        let c = WinHttpConnect(s, PCWSTR(h.as_ptr()), 443, 0);
+        let q = if c.is_null() { c } else { WinHttpOpenRequest(c, w!("GET"), PCWSTR(p.as_ptr()), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE) };
+        let mut out = None;
+        let hdr = wide("Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n");
+        if !q.is_null() && WinHttpSendRequest(q, Some(&hdr[..hdr.len() - 1]), None, 0, 0, 0).is_ok() && WinHttpReceiveResponse(q, std::ptr::null_mut()).is_ok() {
+            let num = |flag: u32| { let mut v = 0u32; let mut n = 4u32; if WinHttpQueryHeaders(q, flag | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut v as *mut u32 as *mut _), &mut n, std::ptr::null_mut()).is_ok() { v } else { 0 } };
+            let code = num(WINHTTP_QUERY_STATUS_CODE); let total = num(WINHTTP_QUERY_CONTENT_LENGTH) as usize;
+            let mut b = Vec::with_capacity(total.min(max)); let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let mut n = 0;
+                if WinHttpReadData(q, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut n).is_err() || n == 0 { break }
+                b.extend_from_slice(&buf[..n as usize]);
+                if total > 0 { prog(b.len() as f32 / total as f32); }
+                if b.len() > max { b.clear(); break }
+            }
+            if total == 0 || b.len() == total { out = Some((code, b)); }
+        }
+        for x in [q, c, s] { if !x.is_null() { let _ = WinHttpCloseHandle(x); } }
+        out
+    }
+}
