@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime};
 
 const NO_WINDOW: u32 = 0x0800_0000;
 const YTDLP: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+/// YouTube now hands out JavaScript puzzles; yt-dlp solves them with a small JS engine next to it.
+const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/download/qjs-windows-x86_64.exe";
 const FFMPEG: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -85,6 +87,11 @@ fn prepare(bus: &Bus, lock: &Mutex<()>) -> Result<(), String> {
         let _ = Command::new(&y).arg("-U").creation_flags(NO_WINDOW).stdout(Stdio::null()).stderr(Stdio::null()).status();
         let _ = std::fs::File::options().append(true).open(&y).and_then(|f| f.set_modified(SystemTime::now()));
     }
+    let j = d.join("qjs.exe");
+    if !j.exists() {
+        bus.send(Ev::DlPrep(0.2, "Скачиваю загрузчик (один раз)".into()));
+        crate::upd::get_file(QJS, &j, &mut |_| {})?;
+    }
     if !d.join("ffmpeg.exe").exists() {
         let z = d.join("ffmpeg.zip");
         bus.send(Ev::DlPrep(0.2, "Скачиваю FFmpeg (один раз)".into()));
@@ -101,6 +108,8 @@ fn prepare(bus: &Bus, lock: &Mutex<()>) -> Result<(), String> {
     bus.send(Ev::DlPrep(1., String::new()));
     Ok(())
 }
+/// Point yt-dlp at the JavaScript engine it needs for YouTube.
+fn js() -> Vec<String> { vec!["--js-runtimes".into(), format!("quickjs:{}", tools().join("qjs.exe").display())] }
 fn find(d: &Path, name: &str) -> Option<PathBuf> {
     for e in std::fs::read_dir(d).ok()?.flatten() { let p = e.path(); if p.is_dir() { if let Some(f) = find(&p, name) { return Some(f) } } else if p.file_name().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false) { return Some(p) } }
     None
@@ -108,7 +117,7 @@ fn find(d: &Path, name: &str) -> Option<PathBuf> {
 
 /// Title and the best height on offer.
 fn info(bus: &Bus, id: u64, url: &str) {
-    let out = Command::new(tools().join("yt-dlp.exe")).args(["-J", "--no-playlist", "--no-warnings", "--skip-download"]).arg(url).creation_flags(NO_WINDOW).output();
+    let out = Command::new(tools().join("yt-dlp.exe")).args(["-J", "--no-playlist", "--no-warnings", "--skip-download"]).args(js()).arg(url).creation_flags(NO_WINDOW).output();
     let r = match out {
         Ok(o) if o.status.success() => match serde_json::from_slice::<serde_json::Value>(&o.stdout) {
             Ok(v) => {
@@ -135,7 +144,7 @@ fn run(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind
     let d = tools();
     let mut c = Command::new(d.join("yt-dlp.exe"));
     c.args(["--no-playlist", "--no-warnings", "--newline", "--no-mtime", "--progress", "--progress-template", "download:[cap] %(progress._percent_str)s", "--print", "after_move:filepath"])
-        .arg("--ffmpeg-location").arg(&d).arg("-P").arg(downloads()).args(["-o", "%(title).180B.%(ext)s"]).args(k.args()).arg(url)
+        .args(js()).arg("--ffmpeg-location").arg(&d).arg("-P").arg(downloads()).args(["-o", "%(title).180B.%(ext)s"]).args(k.args()).arg(url)
         .creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
     let mut ch = c.spawn().map_err(|_| "Не запустился загрузчик".to_string())?;
     let (out, err) = (ch.stdout.take().unwrap(), ch.stderr.take().unwrap());

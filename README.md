@@ -61,7 +61,7 @@ Select a YouTube link anywhere — or just be on the video's page in your browse
 
 <p align="center"><img src="docs/img/download.png" alt="Downloading from YouTube" width="90%"></p>
 
-The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) (about 100 MB, once) and keeps yt-dlp up to date. Download only what you have the right to.
+The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) with the small [QuickJS](https://github.com/quickjs-ng/quickjs) engine YouTube now requires (about 100 MB, once) and keeps yt-dlp up to date. Download only what you have the right to.
 
 ### A box for files
 Grab some files, give the mouse a quick shake — a glass box appears right under the pointer. Drop the files in and take them out later wherever you need them, like cut and paste you can see.

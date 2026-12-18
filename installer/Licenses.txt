@@ -236,3 +236,4 @@ miniz_oxide (MIT OR Zlib OR Apache-2.0) — Copyright (c) Frommi, oyvindln and c
 === Downloaded on first use, not included / Скачиваются при первом использовании, не входят в установщик ===
 yt-dlp (The Unlicense) — https://github.com/yt-dlp/yt-dlp
 FFmpeg (GPL; build from https://github.com/yt-dlp/FFmpeg-Builds) — https://ffmpeg.org
+QuickJS-ng (MIT) — https://github.com/quickjs-ng/quickjs
