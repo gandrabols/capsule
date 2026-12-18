@@ -110,7 +110,7 @@ fn prepare(bus: &Bus, lock: &Mutex<()>) -> Result<(), String> {
     Ok(())
 }
 /// Point yt-dlp at the JavaScript engine it needs for YouTube.
-fn js() -> Vec<String> { vec!["--js-runtimes".into(), format!("quickjs:{}", tools().join("qjs.exe").display())] }
+fn js() -> Vec<String> { vec!["--encoding".into(), "utf-8".into(), "--js-runtimes".into(), format!("quickjs:{}", tools().join("qjs.exe").display())] }
 fn find(d: &Path, name: &str) -> Option<PathBuf> {
     for e in std::fs::read_dir(d).ok()?.flatten() { let p = e.path(); if p.is_dir() { if let Some(f) = find(&p, name) { return Some(f) } } else if p.file_name().map(|n| n.eq_ignore_ascii_case(name)).unwrap_or(false) { return Some(p) } }
     None
@@ -148,7 +148,7 @@ fn info(bus: &Bus, id: u64, url: &str) {
         let out = Command::new(tools().join("yt-dlp.exe")).args(["-J", "--no-playlist", "--skip-download"]).args(js()).args(&ways()[w]).arg(url).creation_flags(NO_WINDOW).output();
         let bad = match &out { Ok(o) if !o.status.success() => { let e = String::from_utf8_lossy(&o.stderr).to_string(); log(&format!("info way {w} {url}"), &e); bot(&e) } _ => false };
         r = info_of(out);
-        if r.is_ok() { WAY.store(w, Ordering::Relaxed); break }
+        if r.is_ok() { WAY.store(w, Ordering::Relaxed); log(&format!("info way {w} ok"), ""); break }
         if !bad { break }
     }
     bus.send(Ev::DlInfo(id, r));
@@ -179,7 +179,7 @@ fn run(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind
     let mut last = Err("Не получилось скачать".to_string());
     for w in order() {
         match run_way(bus, kids, id, url, k, w) {
-            Ok(p) => { WAY.store(w, Ordering::Relaxed); return Ok(p) }
+            Ok(p) => { WAY.store(w, Ordering::Relaxed); log(&format!("{k:?} way {w} ok"), &p); return Ok(p) }
             Err((e, true)) => last = Err(e),
             Err((e, false)) => return Err(e),
         }
@@ -196,11 +196,11 @@ fn run_way(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: 
     let mut ch = c.spawn().map_err(|_| ("Не запустился загрузчик".to_string(), false))?;
     let (out, err) = (ch.stdout.take().unwrap(), ch.stderr.take().unwrap());
     kids.lock().unwrap().insert(id, ch);
-    let et = std::thread::spawn(move || { let mut s = String::new(); for l in BufReader::new(err).lines().map_while(Result::ok) { s.push_str(&l); s.push('\n'); } s });
+    let et = std::thread::spawn(move || { let mut s = String::new(); for l in lossy_lines(err) { s.push_str(&l); s.push('\n'); } s });
     // video comes as picture then sound: the first stream is most of the size
     let (mut stream, mut last, mut path) = (0, 0f32, String::new());
     let two = matches!(k, Kind::V1080 | Kind::V1440);
-    for l in BufReader::new(out).lines().map_while(Result::ok) {
+    for l in lossy_lines(out) {
         if let Some(p) = l.strip_prefix("[cap]") {
             let p = p.trim().trim_end_matches('%').trim().parse::<f32>().unwrap_or(0.) / 100.;
             if p + 0.2 < last { stream += 1; }
@@ -219,6 +219,10 @@ fn run_way(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: 
     Err((friendly(&e), bot(&e) && last < 0.01))
 }
 
+/// Lines of a pipe, never stopping at a byte that isn't UTF-8 (a stray Windows code page character used to end the reading).
+fn lossy_lines(r: impl std::io::Read) -> impl Iterator<Item = String> {
+    BufReader::new(r).split(b'\n').map_while(Result::ok).map(|b| String::from_utf8_lossy(&b).trim_end_matches('\r').to_string())
+}
 fn friendly(e: &str) -> String {
     let l = e.to_lowercase();
     if l.contains("sign in") || l.contains("confirm you") { "YouTube принял за бота — попробуй позже".into() }
@@ -234,6 +238,7 @@ pub fn selftest(url: &str) {
     let (tx, rx) = std::sync::mpsc::channel();
     let bus = Bus { tx, hwnd: 0 };
     info(&bus, 1, url);
+    WAY.store(0, Ordering::Relaxed); // run on its own, as when a choice is made before the info is in
     let kids = Mutex::new(HashMap::new());
     let r = run(&bus, &kids, 1, url, Kind::Mp3);
     let evs = rx.try_iter().filter_map(|e| match e { Ev::DlInfo(_, r) => Some(format!("info {r:?}")), _ => None }).collect::<Vec<_>>();
