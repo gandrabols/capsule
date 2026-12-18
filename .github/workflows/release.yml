@@ -1,8 +1,11 @@
 name: Release
 
-# A tag like v2.7.0 builds Capsule, signs it (once SignPath is set up) and publishes the release.
+# A new version in Cargo.toml on main (or a tag like v2.7.0) builds Capsule, signs it (once SignPath
+# is set up) and publishes the release with that tag.
 on:
   push:
+    branches: [main]
+    paths: ['Cargo.toml', '.github/workflows/release.yml']
     tags: ['v*']
   workflow_dispatch:
 
@@ -22,33 +25,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 && [ "${GITHUB_REF_TYPE}" != "tag" ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; echo "v$v is already released"; fi
+
       - name: Toolchain
+        if: steps.ver.outputs.skip != '1'
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 python3-pil python3-numpy
-          rustup toolchain install stable --profile minimal --component rust-src
-          rustup default stable
+          rustup toolchain install   # the version pinned in rust-toolchain.toml
+          rustc --version
 
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             target
-          key: cargo-${{ hashFiles('Cargo.lock') }}
+          key: cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: Build Capsule
+        if: steps.ver.outputs.skip != '1'
         run: cargo build --release --bin Ostrov
 
       # --- signing the program itself (runs only when SignPath is configured) ---
       - name: Upload program for signing
         id: app
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_API_TOKEN != '' && steps.ver.outputs.skip != '1'
         uses: actions/upload-artifact@v4
         with:
           name: capsule-app
           path: target/x86_64-pc-windows-gnu/release/Ostrov.exe
       - name: Sign program
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_API_TOKEN != '' && steps.ver.outputs.skip != '1'
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -60,10 +74,11 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed-app
       - name: Use signed program
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_API_TOKEN != '' && steps.ver.outputs.skip != '1'
         run: cp signed-app/Ostrov.exe target/x86_64-pc-windows-gnu/release/Ostrov.exe
 
       - name: Build installer
+        if: steps.ver.outputs.skip != '1'
         run: |
           python3 tools/payload.py
           cargo build --release --bin setup
@@ -73,13 +88,13 @@ jobs:
       # --- signing the installer ---
       - name: Upload installer for signing
         id: setup
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_API_TOKEN != '' && steps.ver.outputs.skip != '1'
         uses: actions/upload-artifact@v4
         with:
           name: capsule-setup
           path: dist/Capsule-Setup.exe
       - name: Sign installer
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_API_TOKEN != '' && steps.ver.outputs.skip != '1'
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -91,27 +106,29 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: signed-setup
       - name: Use signed installer
-        if: env.SIGNPATH_API_TOKEN != ''
+        if: env.SIGNPATH_API_TOKEN != '' && steps.ver.outputs.skip != '1'
         run: cp signed-setup/Capsule-Setup.exe dist/Capsule-Setup.exe
 
       - name: Checksum
+        if: steps.ver.outputs.skip != '1'
         run: cd dist && sha256sum Capsule-Setup.exe | tee Capsule-Setup.exe.sha256
 
       - uses: actions/upload-artifact@v4
+        if: steps.ver.outputs.skip != '1'
         with:
           name: Capsule-Setup
           path: dist/*
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.skip != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${{ steps.ver.outputs.tag }}"
           notes="docs/releases/${tag}.md"
           [ -f "$notes" ] || notes="docs/releases/default.md"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/Capsule-Setup.exe dist/Capsule-Setup.exe.sha256 --clobber
           else
-            gh release create "$tag" dist/Capsule-Setup.exe dist/Capsule-Setup.exe.sha256 --title "Capsule ${tag#v}" --notes-file "$notes"
+            gh release create "$tag" dist/Capsule-Setup.exe dist/Capsule-Setup.exe.sha256 --target "$GITHUB_SHA" --title "Capsule ${tag#v}" --notes-file "$notes"
           fi
