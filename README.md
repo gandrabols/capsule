@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/opening.gif" alt="The capsule opening into the panel" width="800">
+  <img src="docs/img/opening.webp" alt="The capsule opening into the panel" width="800">
 </p>
 
 > [!NOTE]

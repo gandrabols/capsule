@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/opening.gif" alt="Капсула раскрывается в панель" width="800">
+  <img src="docs/img/opening.webp" alt="Капсула раскрывается в панель" width="800">
 </p>
 
 ---

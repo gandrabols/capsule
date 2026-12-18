@@ -77,7 +77,8 @@ base = wallpaper(1350, 870)
 for f in sorted(glob.glob(f'{MK}/m*_open_*.bgra')):
     L = layer(f); fr = over(base, L, 0, 0).crop((65, 0, 1285, 640)).resize((800, 420), Image.LANCZOS); frames.append(fr)
 idle = over(base, mk("00_idle"), 0, 0).crop((65, 0, 1285, 640)).resize((800, 420), Image.LANCZOS)
-seq = [idle] * 12 + frames + [frames[-1]] * 30
-pal = [f.convert('P', palette=Image.ADAPTIVE, colors=200) for f in seq]
-pal[0].save(f'{OUT}/opening.gif', save_all=True, append_images=pal[1:], duration=[40] * len(pal), loop=0, optimize=False, disposal=1)
+seq = [idle] + frames
+dur = [700] + [33] * (len(frames) - 1) + [2200]
+# animated WebP keeps the smooth gradients that a 256-colour GIF bands
+seq[0].save(f'{OUT}/opening.webp', save_all=True, append_images=seq[1:], duration=dur, loop=0, quality=82, method=6)
 print('ok')
