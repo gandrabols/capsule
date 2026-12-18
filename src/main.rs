@@ -43,6 +43,8 @@ fn now() -> Now { let t = unsafe { GetLocalTime() }; Now { y: t.wYear as i32, mo
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.get(1).map(|s| s == "--shot").unwrap_or(false) { shot::run(&a[2..]); return }
+    #[cfg(feature = "diag")]
+    if a.get(1).map(|s| s == "--dltest").unwrap_or(false) { dl::selftest(&a[2]); return }
     // used by the uninstaller: nobody should be left with an empty desktop
     // 2.x put a dock in place of the Windows taskbar: give the taskbar back
     taskbar_back();

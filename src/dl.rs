@@ -6,6 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -116,9 +117,44 @@ fn find(d: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// Title and the best height on offer.
+/// Ways to ask YouTube, tried in turn when it takes us for a bot. The one that worked is tried first next time.
+static WAY: AtomicUsize = AtomicUsize::new(0);
+fn ways() -> Vec<Vec<&'static str>> {
+    let mut w = vec![
+        vec![],
+        vec!["-4", "--extractor-args", "youtube:player_client=tv,web_safari,mweb"],
+        vec!["-4", "--extractor-args", "youtube:player_client=default,tv_downgraded,web_embedded,mweb,android_vr"],
+    ];
+    // Firefox is the one browser whose sign-in yt-dlp can still read on Windows
+    if PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Mozilla").join("Firefox").join("Profiles").exists() { w.push(vec!["--cookies-from-browser", "firefox"]); }
+    w
+}
+fn order() -> Vec<usize> { let n = ways().len(); let f = WAY.load(Ordering::Relaxed).min(n - 1); std::iter::once(f).chain((0..n).filter(|&i| i != f)).collect() }
+fn bot(e: &str) -> bool { let l = e.to_lowercase(); l.contains("sign in") || l.contains("confirm you") || l.contains("not a bot") || l.contains("page needs to be reloaded") }
+/// What yt-dlp said, for when something goes wrong: %LOCALAPPDATA%\Capsule\dl.log
+fn log(what: &str, text: &str) {
+    use std::io::Write;
+    let p = tools().with_file_name("dl.log");
+    if std::fs::metadata(&p).map(|m| m.len() > 300_000).unwrap_or(false) { let _ = std::fs::remove_file(&p); }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+        let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "--- {t} {what} (Capsule {})\n{}", env!("CARGO_PKG_VERSION"), text.trim());
+    }
+}
+
 fn info(bus: &Bus, id: u64, url: &str) {
-    let out = Command::new(tools().join("yt-dlp.exe")).args(["-J", "--no-playlist", "--no-warnings", "--skip-download"]).args(js()).arg(url).creation_flags(NO_WINDOW).output();
-    let r = match out {
+    let mut r = Err("Не получилось скачать".to_string());
+    for w in order() {
+        let out = Command::new(tools().join("yt-dlp.exe")).args(["-J", "--no-playlist", "--skip-download"]).args(js()).args(&ways()[w]).arg(url).creation_flags(NO_WINDOW).output();
+        let bad = match &out { Ok(o) if !o.status.success() => { let e = String::from_utf8_lossy(&o.stderr).to_string(); log(&format!("info way {w} {url}"), &e); bot(&e) } _ => false };
+        r = info_of(out);
+        if r.is_ok() { WAY.store(w, Ordering::Relaxed); break }
+        if !bad { break }
+    }
+    bus.send(Ev::DlInfo(id, r));
+}
+fn info_of(out: std::io::Result<std::process::Output>) -> Result<(String, u32), String> {
+    match out {
         Ok(o) if o.status.success() => match serde_json::from_slice::<serde_json::Value>(&o.stdout) {
             Ok(v) => {
                 let h = v["formats"].as_array().map(|f| f.iter().filter(|x| x["vcodec"].as_str().map(|c| c != "none").unwrap_or(false)).filter_map(|x| x["height"].as_u64()).max().unwrap_or(0)).unwrap_or(0);
@@ -128,8 +164,7 @@ fn info(bus: &Bus, id: u64, url: &str) {
         },
         Ok(o) => Err(friendly(&String::from_utf8_lossy(&o.stderr))),
         Err(_) => Err("Не запустился загрузчик".into()),
-    };
-    bus.send(Ev::DlInfo(id, r));
+    }
 }
 fn thumb(bus: &Bus, id: u64, url: &str) {
     let Some(v) = video_id(url) else { return };
@@ -141,15 +176,27 @@ fn thumb(bus: &Bus, id: u64, url: &str) {
 }
 
 fn run(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind) -> Result<String, String> {
+    let mut last = Err("Не получилось скачать".to_string());
+    for w in order() {
+        match run_way(bus, kids, id, url, k, w) {
+            Ok(p) => { WAY.store(w, Ordering::Relaxed); return Ok(p) }
+            Err((e, true)) => last = Err(e),
+            Err((e, false)) => return Err(e),
+        }
+    }
+    last
+}
+/// One try; the error says whether another way of asking might help.
+fn run_way(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind, w: usize) -> Result<String, (String, bool)> {
     let d = tools();
     let mut c = Command::new(d.join("yt-dlp.exe"));
     c.args(["--no-playlist", "--no-warnings", "--newline", "--no-mtime", "--progress", "--progress-template", "download:[cap] %(progress._percent_str)s", "--print", "after_move:filepath"])
-        .args(js()).arg("--ffmpeg-location").arg(&d).arg("-P").arg(downloads()).args(["-o", "%(title).180B.%(ext)s"]).args(k.args()).arg(url)
+        .args(js()).args(&ways()[w]).arg("--ffmpeg-location").arg(&d).arg("-P").arg(downloads()).args(["-o", "%(title).180B.%(ext)s"]).args(k.args()).arg(url)
         .creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
-    let mut ch = c.spawn().map_err(|_| "Не запустился загрузчик".to_string())?;
+    let mut ch = c.spawn().map_err(|_| ("Не запустился загрузчик".to_string(), false))?;
     let (out, err) = (ch.stdout.take().unwrap(), ch.stderr.take().unwrap());
     kids.lock().unwrap().insert(id, ch);
-    let et = std::thread::spawn(move || { let mut s = String::new(); for l in BufReader::new(err).lines().map_while(Result::ok) { s = l; } s });
+    let et = std::thread::spawn(move || { let mut s = String::new(); for l in BufReader::new(err).lines().map_while(Result::ok) { s.push_str(&l); s.push('\n'); } s });
     // video comes as picture then sound: the first stream is most of the size
     let (mut stream, mut last, mut path) = (0, 0f32, String::new());
     let two = matches!(k, Kind::V1080 | Kind::V1440);
@@ -163,17 +210,32 @@ fn run(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind
         } else if !l.trim().is_empty() { path = l.trim().to_string(); bus.send(Ev::DlProg(id, 0.99, 2)); }
     }
     let ch = kids.lock().unwrap().remove(&id);
-    let Some(mut ch) = ch else { return Err("Отменено".into()) };
+    let Some(mut ch) = ch else { return Err(("Отменено".into(), false)) };
     let st = ch.wait().map(|s| s.success()).unwrap_or(false);
     let e = et.join().unwrap_or_default();
-    if st && !path.is_empty() { Ok(path) } else { Err(friendly(&e)) }
+    if st && !path.is_empty() { return Ok(path) }
+    log(&format!("{k:?} way {w} {url}"), &e);
+    // nothing written yet and YouTube took us for a bot: worth asking another way
+    Err((friendly(&e), bot(&e) && last < 0.01))
 }
 
 fn friendly(e: &str) -> String {
     let l = e.to_lowercase();
-    if l.contains("sign in") || l.contains("confirm you") { "YouTube просит войти — попробуй позже".into() }
+    if l.contains("sign in") || l.contains("confirm you") { "YouTube принял за бота — попробуй позже".into() }
     else if l.contains("private") { "Это закрытое видео".into() }
     else if l.contains("unavailable") || l.contains("not available") { "Видео недоступно".into() }
     else if l.contains("unable to download") || l.contains("getaddrinfo") || l.contains("timed out") { "Нет связи с YouTube".into() }
     else { "Не получилось скачать".into() }
+}
+
+/// Test hook (diag builds): one download without the window, result written next to the log.
+#[cfg(feature = "diag")]
+pub fn selftest(url: &str) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let bus = Bus { tx, hwnd: 0 };
+    info(&bus, 1, url);
+    let kids = Mutex::new(HashMap::new());
+    let r = run(&bus, &kids, 1, url, Kind::Mp3);
+    let evs = rx.try_iter().filter_map(|e| match e { Ev::DlInfo(_, r) => Some(format!("info {r:?}")), _ => None }).collect::<Vec<_>>();
+    log("selftest", &format!("{evs:?} run {r:?} way {}", WAY.load(Ordering::Relaxed)));
 }
