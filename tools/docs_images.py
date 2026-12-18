@@ -29,7 +29,7 @@ def bbox(lay, pad=40):
     al = lay[..., 3] > 6; ys, xs = np.where(al)
     return (max(xs.min() - pad, 0), max(ys.min() - pad, 0), min(xs.max() + pad, lay.shape[1]), min(ys.max() + pad, lay.shape[0]))
 
-def mk(n): return layer(glob.glob(f'{MK}/{n}_*.bgra')[0])
+def mk(n): return layer(sorted(glob.glob(f'{MK}/[0-9][0-9]_{n.split("_",1)[1]}_[0-9]*.bgra'))[-1])
 
 # ---- banner
 W, H = 1600, 620
@@ -63,7 +63,13 @@ def panel(n, out, pad=50, scale=1.0):
 for n, o in [('09_home', 'home'), ('15_desk', 'desktop'), ('18_shelf', 'shelf'), ('21_tools_run', 'tools'), ('23_settings_upd', 'settings'), ('29_translate', 'translate'), ('37_search', 'search')]: panel(n, o)
 
 # ---- the container on its own wallpaper
-L = layer(glob.glob(f'{MK}/93_stash_many_*.bgra')[0]); img = wallpaper(L.shape[1] + 120, L.shape[0] + 60); img = over(img, L, 60, 30); img.save(f'{OUT}/container.png')
+L = mk('93_stash_many'); img = wallpaper(L.shape[1] + 120, L.shape[0] + 60); img = over(img, L, 60, 30); img.save(f'{OUT}/container.png')
+
+# ---- YouTube download: the choice, the live progress, done
+W, H = 1500, 560; img = wallpaper(W, H)
+for n, y in [('23_dl_kind', 10), ('27_dl_progress', 255), ('29_dl_saved', 395)]:
+    L = mk(n); b = bbox(L, 30); img = over(img, L, (W - (b[2] - b[0])) // 2, y, b)
+img.save(f'{OUT}/download.png')
 
 # ---- installer
 for n, o in [('s1_welcome', 'setup'), ('s4_done', 'setup_done'), ('s6_uninstall', 'uninstall')]:

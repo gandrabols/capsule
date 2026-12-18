@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -33,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -106,7 +106,8 @@ unsafe fn run() -> Result<()> {
     app.autostart = autostart_get(); app.dark = theme_dark(); app.now = now(); app.icons_on = desk::icons_visible();
     let stash = stash::Stash::new(app.cfg.stash.clone(), app.cfg.stash_pos);
     let upd_tx = upd::start(bus.clone());
-    UI = Some(Ui { upd_tx, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    let dl_tx = dl::start(bus.clone());
+    UI = Some(Ui { upd_tx, dl_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
@@ -122,6 +123,7 @@ unsafe fn run() -> Result<()> {
     let pdt: IDropTarget = stash::Probe { target: hit.0 as isize }.into();
     let _ = RegisterDragDrop(probe, &pdt);
     stash::watch(hit, s);
+    keys::watch(hit);
     u.stash.tint = u.app.cfg.tint; u.stash.plain = u.app.cfg.visible;
     u.stash.restore(); u.st_busy = true;
     #[cfg(feature = "diag")] diag(&format!("dropreg {_rd:?}"));
@@ -518,6 +520,10 @@ impl Ui {
                     Act::Drag(p) => { self.modal = true; SetTimer(Some(self.hit), 1, 15, None); let _ = ReleaseCapture(); desk::drag(self.hit, &p); let _ = KillTimer(Some(self.hit), 1); self.modal = false; self.app.inp.down = false; self.app.inp.release = true; self.app.dropping = false; self.dirty = true; if let Some(d) = &self.app.l.desk { let _ = d.send(desk::Cmd::Refresh); } }
                     Act::Url(s) => desk::launch(s, None),
                     Act::Copy(s) => self.copy(&s),
+                    Act::DlInfo(id, url) => { let _ = self.dl_tx.send(dl::Cmd::Info(id, url)); }
+                    Act::DlStart(id, url, k) => { let _ = self.dl_tx.send(dl::Cmd::Start(id, url, k)); }
+                    Act::DlCancel(id) => { let _ = self.dl_tx.send(dl::Cmd::Cancel(id)); }
+                    Act::Reveal(p) => { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn(); }
                     Act::UpdCheck => { let _ = self.upd_tx.send(upd::Cmd::Check); }
                     Act::Update(url, sha) => { let _ = self.upd_tx.send(upd::Cmd::Download(url, sha)); }
                     // the installer closes this copy, installs quietly and starts the new one
@@ -559,7 +565,7 @@ impl Ui {
             }
             if let Some(s) = clip_text(self.hit) { let s = s.trim_end().to_string(); if !s.trim().is_empty() && s.len() < 200_000 {
                 // Ctrl+C twice on the same text: translate it
-                if self.grab.is_none() && GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 && GetForegroundWindow() != self.hit {
+                if self.grab.is_none() && self.dgrab.is_none() && GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 && GetForegroundWindow() != self.hit {
                     let hit = self.cc.as_ref().map(|(t, p)| { let ms = t.elapsed().as_millis(); (70..700).contains(&ms) && *p == s }).unwrap_or(false);
                     #[cfg(feature = "diag")] diag(&format!("CC {hit} {s:?}"));
                     if hit { self.cc = None; self.app.tr_open(&s); self.acts(); self.dirty = true; } else { self.cc = Some((Instant::now(), s.clone())); }
@@ -604,6 +610,58 @@ fn key(vk: u16, up: bool) {
     unsafe {
         let i = INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: 0, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, time: 0, dwExtraInfo: 0 } } };
         SendInput(&[i], std::mem::size_of::<INPUT>() as i32);
+    }
+}
+impl Ui {
+    /// Alt + D: the selected YouTube link; else, in a browser, the page's own; else the one already copied.
+    fn dgrab_start(&mut self) {
+        unsafe {
+            let f = GetForegroundWindow();
+            let prev = clip_text(self.hit).unwrap_or_default();
+            if f == self.hit || f.0.is_null() { return self.dgrab_done(dl::find_link(&prev)) }
+            self.dgrab = Some((Instant::now(), 0, GetClipboardSequenceNumber(), prev, is_browser(f)));
+            SetTimer(Some(self.hit), 13, 15, None);
+        }
+    }
+    fn dgrab_step(&mut self) {
+        unsafe {
+            let Some((t, st, seq, prev, browser)) = self.dgrab.clone() else { let _ = KillTimer(Some(self.hit), 13); return };
+            let ms = t.elapsed().as_millis();
+            let copy = || keys::send(&[(VK_CONTROL.0, false), (0x43, false), (0x43, true), (VK_CONTROL.0, true)]);
+            let set = |u: &mut Ui, st: u8| { u.dgrab = Some((Instant::now(), st, GetClipboardSequenceNumber(), prev.clone(), browser)); };
+            match st {
+                // let go of Alt and D first, or the copy would be Ctrl + Alt + C
+                0 => { let held = [VK_MENU.0, VK_LMENU.0, VK_RMENU.0, 0x44].iter().any(|k| GetAsyncKeyState(*k as i32) < 0); if !held || ms > 900 { set(self, 1); self.dgrab.as_mut().unwrap().2 = seq; copy(); } }
+                1 => if GetClipboardSequenceNumber() != seq { set(self, 2); } else if ms > 350 { set(self, 3); },
+                2 => if ms > 40 { match clip_text(self.hit).as_deref().and_then(dl::find_link) { Some(u) => return self.dgrab_done(Some(u)), None => set(self, 3) } },
+                // nothing selected: a browser's address bar holds the page's link
+                3 => if browser { keys::send(&[(VK_MENU.0, false), (0x44, false), (0x44, true), (VK_MENU.0, true)]); set(self, 4); } else { return self.dgrab_done(dl::find_link(&prev)) },
+                4 => if ms > 160 { set(self, 5); copy(); },
+                5 => if GetClipboardSequenceNumber() != seq { set(self, 6); } else if ms > 400 { return self.dgrab_done(dl::find_link(&prev)) },
+                _ => if ms > 40 { let u = clip_text(self.hit).as_deref().and_then(dl::find_link).or_else(|| dl::find_link(&prev)); return self.dgrab_done(u) },
+            }
+        }
+    }
+    fn dgrab_done(&mut self, u: Option<String>) {
+        #[cfg(feature = "diag")] diag(&format!("DGRAB {u:?}"));
+        unsafe { let _ = KillTimer(Some(self.hit), 13); }
+        self.dgrab = None; self.app.hidden = false;
+        match u { Some(u) => self.app.dl_open(&u), None => self.app.toast(Toast::DlFail("Не нашёл ссылку на YouTube".into()), 3.) }
+        self.acts(); self.dirty = true;
+    }
+}
+/// Chrome, Edge, Firefox and the like: Alt + D there selects the address bar.
+fn is_browser(h: HWND) -> bool {
+    unsafe {
+        let mut pid = 0; GetWindowThreadProcessId(h, Some(&mut pid));
+        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let mut b = [0u16; 512]; let mut n = b.len() as u32;
+        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
+        let _ = CloseHandle(p);
+        if !ok { return false }
+        let s = String::from_utf16_lossy(&b[..n as usize]).to_lowercase();
+        let exe = s.rsplit('\\').next().unwrap_or("");
+        ["chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "browser.exe", "arc.exe", "zen.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "chromium.exe"].contains(&exe)
     }
 }
 fn clip_text(h: HWND) -> Option<String> {
@@ -651,7 +709,8 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         let local = |u: &Ui, p: (i32, i32)| ((p.0 + u.rect.0 - u.vx) as f32 / u.scale, (p.1 + u.rect.1) as f32 / u.scale);
         match m {
             WM_WAKE => {}
-            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), _ => u.tick_modal() } }
+            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), _ => u.tick_modal() } }
+            keys::WM_DD => u.dgrab_start(),
             stash::WM_PROBE => u.probe_ok(),
             WM_MOUSEMOVE => {
                 if !u.track { u.track = true; let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; let _ = TrackMouseEvent(&mut t); u.app.mouse_in(true); }

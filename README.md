@@ -56,6 +56,13 @@ Select French or English text anywhere and press <kbd>Alt</kbd> + <kbd>T</kbd> (
 
 <p align="center"><img src="docs/img/translate.png" alt="Quick translation" width="80%"></p>
 
+### Download from YouTube — <kbd>Alt</kbd> + <kbd>D</kbd>
+Select a YouTube link anywhere — or just be on the video's page in your browser — and press <kbd>Alt</kbd> + <kbd>D</kbd>. Pick **Video** (1080p, or 2K when the video has it; the best it has when there is no 1080p) or **Audio** (MP3 at 320 kbps or lossless WAV). The capsule shows the progress, and when the file is ready a click shows it in your Downloads folder.
+
+<p align="center"><img src="docs/img/download.png" alt="Downloading from YouTube" width="90%"></p>
+
+The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) (about 100 MB, once) and keeps yt-dlp up to date. Download only what you have the right to.
+
 ### A box for files
 Grab some files, give the mouse a quick shake — a glass box appears right under the pointer. Drop the files in and take them out later wherever you need them, like cut and paste you can see.
 
@@ -93,6 +100,7 @@ The glass density, auto-hiding, the layout hint, what is visible in screen recor
 | <kbd>Alt</kbd> + <kbd>Q</kbd> | open or close the island |
 | <kbd>Alt</kbd> + <kbd>T</kbd> | translate the selected text |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> twice | translate what you just copied |
+| <kbd>Alt</kbd> + <kbd>D</kbd> | download the selected YouTube link (or the open video) |
 | shake files while dragging | open the file box |
 | <kbd>Tab</kbd> | next tab · <kbd>Enter</kbd> open what you found · <kbd>Space</kbd> pause the music |
 | right click on the capsule | settings |
@@ -110,6 +118,7 @@ No accounts, no ads, no analytics. Capsule only goes online for:
 | Weather | `open-meteo.com` | if you set a city |
 | Translation | `translate.googleapis.com`, `api.mymemory.translated.net` | only the text you ask to translate |
 | Updates | `api.github.com`, `github.com` | at start and twice a day |
+| YouTube downloads | `youtube.com`, `i.ytimg.com`; `github.com` for yt-dlp and FFmpeg | only when you download |
 
 Settings, notes and tasks stay in `%APPDATA%\Capsule` on your computer.
 

@@ -232,3 +232,7 @@ DEALINGS IN THE SOFTWARE.
 windows, windows-core, windows-numerics (MIT OR Apache-2.0) — Copyright (c) Microsoft Corporation
 serde_json, serde (MIT OR Apache-2.0) — Copyright (c) David Tolnay and contributors
 miniz_oxide (MIT OR Zlib OR Apache-2.0) — Copyright (c) Frommi, oyvindln and contributors
+
+=== Downloaded on first use, not included / Скачиваются при первом использовании, не входят в установщик ===
+yt-dlp (The Unlicense) — https://github.com/yt-dlp/yt-dlp
+FFmpeg (GPL; build from https://github.com/yt-dlp/FFmpeg-Builds) — https://ffmpeg.org

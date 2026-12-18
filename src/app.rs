@@ -34,10 +34,10 @@ pub enum Tab { Home, Desk, Shelf, Tools, Set }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Focus { Search, Task, City, Note, Tr }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Toast { Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String) }
+pub enum Toast { Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -103,6 +103,7 @@ pub struct App {
     pub now: Now, cal_off: i32, pub clips: Vec<String>,
     timer_end: Option<Instant>, timer_left: f32, timer_total: f32,
     pub tr: Option<Tr>, tr_in: String, tr_id: u64,
+    pub dl: Option<DlPick>, pub jobs: Vec<Job>, dl_seq: u64, prep: Option<(f32, String)>,
     pub upd: Option<(String, String, String)>, pub upd_st: u8, upd_p: f32, upd_err: String, upd_told: String, pub tour: Option<u8>,
     pub autostart: bool, pub icons_on: bool, pub dark: bool, results: Vec<Item>, pub back_dirty: bool,
 }
@@ -145,6 +146,10 @@ pub fn wicon(code: i32, day: bool) -> (Icon, Col, &'static str) {
         _ => (icons::CLOUD, gr, ""),
     }
 }
+/// A YouTube link waiting for a choice: video or audio, then quality or format.
+pub struct DlPick { pub id: u64, pub url: String, pub title: String, pub maxh: Option<u32>, pub err: String, pub step: u8, pub sel: usize, pub thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
+/// A download on its way.
+pub struct Job { pub id: u64, pub title: String, pub kind: crate::dl::Kind, pub p: f32, pub st: u8, thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
 /// The first-start tips: icon, what, how.
 const TIPS: [(Icon, &str, &str); 4] = [
     (icons::HOUSE, "Alt + Q — открыть остров", "плеер, рабочий стол, поиск и всё остальное"),
@@ -178,7 +183,7 @@ impl App {
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
             audio: Audio::default(), vol_drag: None, stats: Stats::default(), weather: Weather::default(), desk: vec![], apps: vec![], icons: HashMap::new(),
-            now: Now::default(), cal_off: 0, clips: vec![], timer_end: None, timer_left: m * 60., timer_total: m * 60., tr: None, tr_in: String::new(), tr_id: 0, upd: None, upd_st: 0, upd_p: 0., upd_err: String::new(), upd_told: String::new(), tour: None,
+            now: Now::default(), cal_off: 0, clips: vec![], timer_end: None, timer_left: m * 60., timer_total: m * 60., tr: None, tr_in: String::new(), tr_id: 0, dl: None, jobs: vec![], dl_seq: 0, prep: None, upd: None, upd_st: 0, upd_p: 0., upd_err: String::new(), upd_told: String::new(), tour: None,
             autostart: false, icons_on: true, dark: true, results: vec![], back_dirty: true, cfg,
         }
     }
@@ -186,6 +191,20 @@ impl App {
     // ---------- events ----------
     pub fn event(&mut self, e: Ev) -> bool {
         match e {
+            Ev::DlInfo(id, r) => { if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { match r { Ok((t, h)) => { if !t.is_empty() { d.title = t; } d.maxh = Some(h); } Err(e) => d.err = e } } true }
+            Ev::DlThumb(id, w, h, px) => {
+                if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { d.thumb = Some((w, h, px.clone())); d.bmp = None; }
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.thumb = Some((w, h, px)); j.bmp = None; }
+                true
+            }
+            Ev::DlPrep(p, s) => { self.prep = if p >= 1. { None } else { Some((p, s)) }; true }
+            Ev::DlProg(id, p, st) => { if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.p = j.p.max(p); j.st = st; } !self.open }
+            Ev::DlDone(id, r) => {
+                let t = self.jobs.iter().position(|j| j.id == id).map(|i| self.jobs.remove(i).title).unwrap_or_default();
+                if self.jobs.is_empty() { self.prep = None; }
+                match r { Ok(p) => self.toast(Toast::Saved(t, p), 6.), Err(e) => if e != "Отменено" { self.toast(Toast::DlFail(e), 5.) } }
+                true
+            }
             Ev::Upd(u) => {
                 match u {
                     Some(x) => { if self.upd_told != x.0 && self.upd_st != 4 { self.upd_told = x.0.clone(); if self.tour.is_none() { self.toast(Toast::Update(x.0.clone()), 6.); } } self.upd = Some(x); if self.upd_st != 4 { self.upd_st = 3; } }
@@ -241,7 +260,7 @@ impl App {
         if o == self.open { return }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
         if o {
-            self.toast = None; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
+            self.toast = None; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.dl = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
             self.icons_on = desk::icons_visible();
             if self.tab == Tab::Set { self.tab = Tab::Home; }
             self.tt.v = 1.; self.tt.t = 1.;
@@ -277,12 +296,14 @@ impl App {
     fn target(&self) -> (f32, f32) {
         if self.open {
             if let Some(t) = &self.tr { return (640., t.h) }
+            if self.dl.is_some() { return (540., 126.) }
             return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), _ => (760., 372.) } };
         }
         if self.dropping { return (430., 104.) }
         if self.toast_on() {
-            return match &self.toast_last { Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
+            return match &self.toast_last { Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
+        if !self.jobs.is_empty() || self.prep.is_some() { return (380., 40.) }
         if self.peek && self.media_c() { return (376., 72.) }
         let hv = if self.inp.inside { (10., 4.) } else { (0., 0.) };
         let b = if self.media_c() { 252. } else if self.weather.ok { 158. } else { 150. };
@@ -358,6 +379,11 @@ impl App {
         let keys = std::mem::take(&mut self.inp.keys);
         let chars = std::mem::take(&mut self.inp.chars);
         if !self.open { return }
+        if self.dl.is_some() {
+            for k in keys { match k { 0x1B | 0x08 => self.dl_back(), 0x25 | 0x26 => self.dl_sel(-1), 0x27 | 0x28 => self.dl_sel(1), 0x0D => { let s = self.dl.as_ref().map(|d| d.sel).unwrap_or(0); self.dl_pick(s) } _ => {} } }
+            for c in chars { match c { '1' => self.dl_pick(0), '2' => self.dl_pick(1), _ => {} } }
+            return
+        }
         let cols = 8usize;
         for k in keys {
             match k {
@@ -414,6 +440,112 @@ impl App {
         self.busy = true;
     }
     fn tr_edited(&mut self) { self.busy = true; }
+    /// Alt + D found a YouTube link: ask what to make of it.
+    pub fn dl_open(&mut self, url: &str) {
+        self.set_open(true);
+        self.dl_seq += 1; let id = self.dl_seq;
+        self.dl = Some(DlPick { id, url: url.into(), title: "Видео с YouTube".into(), maxh: None, err: String::new(), step: 0, sel: 0, thumb: None, bmp: None });
+        self.acts.push(Act::DlInfo(id, url.into()));
+        let (w, h) = self.target(); self.w.set(w, 0.34, 0.74); self.h.set(h, 0.40, 0.66);
+        self.busy = true;
+    }
+    fn dl_opts(&self) -> Vec<(Icon, String, &'static str, Option<crate::dl::Kind>)> {
+        use crate::dl::Kind;
+        let Some(d) = &self.dl else { return vec![] };
+        match d.step {
+            0 => vec![(icons::CLAPPERBOARD, "Видео".into(), "", None), (icons::AUDIO_LINES, "Аудио".into(), "", None)],
+            1 => {
+                // no 1080p on this video: the highest it has
+                let first = match d.maxh { Some(h) if h > 0 && h < 1080 => format!("{h}p"), _ => "1080p".into() };
+                let mut v = vec![(icons::FILM, first, if d.maxh.map(|h| h > 0 && h < 1080).unwrap_or(false) { "лучшее, что есть" } else { "Full HD" }, Some(Kind::V1080))];
+                if d.maxh.map(|h| h >= 1440).unwrap_or(true) { v.push((icons::MONITOR, "2K".into(), "1440p", Some(Kind::V1440))); }
+                v
+            }
+            _ => vec![(icons::MUSIC, "MP3".into(), "320 kbps", Some(Kind::Mp3)), (icons::AUDIO_LINES, "WAV".into(), "без потерь", Some(Kind::Wav))],
+        }
+    }
+    fn dl_back(&mut self) { if let Some(d) = self.dl.as_mut() { if d.step > 0 { d.step = 0; d.sel = 0; self.busy = true; return } } self.set_open(false); }
+    fn dl_sel(&mut self, k: i32) { let n = self.dl_opts().len() as i32; if let Some(d) = self.dl.as_mut() { d.sel = (d.sel as i32 + k).clamp(0, n - 1) as usize; } self.busy = true; }
+    fn dl_pick(&mut self, i: usize) {
+        let o = self.dl_opts(); let Some((_, _, _, kind)) = o.get(i).cloned() else { return };
+        let Some(d) = self.dl.as_mut() else { return };
+        match kind {
+            None => { d.step = if i == 0 { 1 } else { 2 }; d.sel = 0; }
+            Some(k) => {
+                let j = Job { id: d.id, title: d.title.clone(), kind: k, p: 0., st: 0, thumb: d.thumb.clone(), bmp: None };
+                self.acts.push(Act::DlStart(d.id, d.url.clone(), k));
+                self.jobs.push(j); self.dl = None; self.set_open(false);
+            }
+        }
+        self.busy = true;
+    }
+    /// The choice: picture of the video, its title, two big buttons.
+    fn dlv(&mut self, y0: f32) {
+        let ww = 540.; let x0 = WW / 2. - ww / 2.;
+        let Some(d) = self.dl.as_mut() else { return };
+        if d.bmp.is_none() { if let Some((w, h, px)) = &d.thumb { d.bmp = self.g.bitmap(*w, *h, px); } }
+        let (title, step, sel, maxh, err, bmp) = (d.title.clone(), d.step, d.sel, d.maxh, d.err.clone(), d.bmp.clone());
+        let th = r(x0 + 18., y0 + 18., 160., 90.);
+        if let Some(b) = bmp { self.g.image(&b, th, 14., true, 1.); self.g.rline(th, 14., white(0.10), 1.); }
+        else { self.g.rrect(th, 14., white(0.08)); self.g.icon(icons::CLAPPERBOARD, th.cx(), th.cy(), 26., T3, 1.6, false); }
+        let tx = x0 + 194.; let tw = ww - 194. - 18.;
+        self.g.text(&title, r(tx, y0 + 16., tw - 34., 24.), F::Semi, 15., T1, Al::L);
+        if self.rbtn("dlx", 0, icons::X, x0 + ww - 30., y0 + 28., 14., 14., T2) { self.set_open(false); return }
+        let sub = match step { 0 => "Что скачать?", 1 => "Качество видео", _ => "Формат аудио" };
+        let mut sx = tx;
+        if step > 0 { if self.rbtn("dlb", 0, icons::CHEVRON_LEFT, tx + 8., y0 + 51., 11., 15., T2) { self.dl_back(); return } sx += 20.; }
+        let (sub, c) = if !err.is_empty() { (err, rgb(0xFF8A80)) } else if step == 1 && maxh.is_none() { (format!("{sub} · смотрю, что есть у ролика…"), T2) } else { (sub.to_string(), T2) };
+        self.g.text(&sub, r(sx, y0 + 41., tw - 20., 20.), F::Reg, 12.5, c, Al::L);
+        let o = self.dl_opts(); let n = o.len().max(1) as f32;
+        let bw = (tw - 10. * (n - 1.)) / n;
+        let mut go = None;
+        for (i, (ic, t, s, _)) in o.into_iter().enumerate() {
+            let a = r(tx + (bw + 10.) * i as f32, y0 + 66., bw, 42.);
+            let h = self.hit(id("dlo", step as usize * 10 + i), a);
+            let on = i == sel;
+            self.g.rrect(a, 21., white(0.09 + 0.07 * h.h + if on { 0.05 } else { 0. } - 0.03 * h.p));
+            if on { self.g.rline(a, 21., white(0.22), 1.); }
+            if s.is_empty() {
+                let w = 26. + self.g.width(&t, F::Semi, 14.); let x = a.cx() - w / 2.;
+                self.g.icon(ic, x + 9., a.cy(), 17., T1, 1.8, false);
+                self.g.text(&t, r(x + 26., a.y, w, a.h), F::Semi, 14., T1, Al::L);
+            } else {
+                self.g.icon(ic, a.x + 23., a.cy(), 17., T1, 1.8, false);
+                let lw = self.g.width(&t, F::Semi, 14.);
+                self.g.text(&t, r(a.x + 40., a.y, lw + 4., a.h), F::Semi, 14., T1, Al::L);
+                self.g.text(s, r(a.x + 48. + lw, a.y, a.w - 62. - lw, a.h), F::Reg, 11.5, T2, Al::R);
+            }
+            if h.click { go = Some(i); }
+        }
+        if let Some(i) = go { self.dl_pick(i); }
+    }
+    /// A download in the closed island: its picture, title and a ring that fills.
+    fn jobpill(&mut self, rc: R) {
+        let cy = rc.cy(); let blue = rgb(0x64D2FF);
+        let th = r(rc.x + 7., rc.y + 6., (rc.h - 12.) * 16. / 9., rc.h - 12.);
+        let (title, p, st, more) = if let Some(j) = self.jobs.first_mut() {
+            if j.bmp.is_none() { if let Some((w, h, px)) = &j.thumb { j.bmp = self.g.bitmap(*w, *h, px); } }
+            if let Some(b) = j.bmp.clone() { self.g.image(&b, th, 7., true, 1.); } else { self.g.rrect(th, 7., white(0.10)); self.g.icon(icons::DOWNLOAD, th.cx(), cy, 14., T2, 1.8, false); }
+            let (t, p, st) = match &self.prep { Some((pp, s)) if j.st == 0 => (s.clone(), *pp, 1), _ => (j.title.clone(), j.p, j.st) };
+            (t, p, st, self.jobs.len() - 1)
+        } else if let Some((pp, s)) = &self.prep { self.g.rrect(th, 7., white(0.10)); self.g.icon(icons::DOWNLOAD, th.cx(), cy, 14., T2, 1.8, false); (s.clone(), *pp, 1, 0) } else { return };
+        let x = th.right() + 10.;
+        let right = rc.right() - 44. - if more > 0 { 26. } else { 0. };
+        self.g.text(&title, r(x, rc.y, right - x, rc.h), F::Med, 13., T1, Al::L);
+        if more > 0 { self.g.text(&format!("+{more}"), r(right + 2., rc.y, 24., rc.h), F::Semi, 12., T2, Al::C); }
+        let (rx, hover) = (rc.right() - 22., self.inp.inside && self.inp.m.0 > rc.right() - 44. && !self.jobs.is_empty());
+        if hover { self.g.circle(rx, cy, 12., white(0.14)); self.g.icon(icons::X, rx, cy, 13., T1, 2., false); }
+        else if st == 2 { let a = 0.45 + 0.4 * (self.t * 4.).sin().abs(); self.g.ring(rx, cy, 9., 2.6, 1., blue.a(a), white(0.14)); self.busy = true; }
+        else { let v = self.ease(id("dlp", 0), p, 6.); self.g.ring(rx, cy, 9., 2.6, v.max(0.02), blue, white(0.14)); }
+    }
+    /// Self-check: a made-up download, its picture included.
+    pub fn demo_dl(&mut self, title: &str, p: f32, st: u8, px: Option<(u32, u32, Vec<u8>)>) {
+        self.dl_seq += 1;
+        self.jobs.push(Job { id: self.dl_seq, title: title.into(), kind: crate::dl::Kind::V1080, p, st, thumb: px, bmp: None });
+    }
+    pub fn demo_pick(&mut self, title: &str, maxh: Option<u32>, step: u8, px: Option<(u32, u32, Vec<u8>)>) {
+        if let Some(d) = self.dl.as_mut() { d.title = title.into(); d.maxh = maxh; d.step = step; d.thumb = px; d.bmp = None; }
+    }
     /// A few words on what the island can do, the first time it starts.
     pub fn tour_start(&mut self) { self.tour = Some(0); self.toast(Toast::Tip(0), 6.5); }
     fn tour_next(&mut self) {
@@ -574,7 +706,7 @@ impl App {
         self.live = !self.open && ca > 0.5;
         if ca > 0. { self.compact(rc, ca); }
         if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rc, sm(0.35, 0.95, o)); }
-        if self.tr.is_none() { self.shared_art(rc, o, ca); }
+        if !((self.tr.is_some() || self.dl.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() { self.shared_art(rc, o, ca); }
         self.g.unclip();
         if bt > 0.3 {
             self.g.op = sm(0.4, 0.9, bt) * ca;
@@ -588,11 +720,17 @@ impl App {
         }
         // click on the pill itself
         if !self.open && self.inp.release && self.inp.own && self.active == 0 && self.inp.inside {
+            let saved = if let (Toast::Saved(_, p), true) = (&self.toast_last, self.toast_on()) { Some(p.clone()) } else { None };
+            let rc = self.rect();
+            let cancel = !self.toast_on() && !self.jobs.is_empty() && self.inp.m.0 > rc.right() - 44.;
             let note = matches!(self.toast_last, Toast::Note(_)) && self.toast_on();
             let tip = matches!(self.toast_last, Toast::Tip(_)) && self.toast_on();
             let upd = matches!(self.toast_last, Toast::Update(_)) && self.toast_on();
             if self.toast_last == Toast::TimerDone && self.toast_on() { self.toast = None; }
-            if tip { self.tour_next(); } else { self.set_open(true); }
+            // a finished download shows its file; the cross on a running one stops it
+            if let Some(p) = saved { self.acts.push(Act::Reveal(p)); self.toast = None; }
+            else if cancel { let id = self.jobs[0].id; self.acts.push(Act::DlCancel(id)); }
+            else if tip { self.tour_next(); } else { self.set_open(true); }
             if upd && self.open { self.toast = None; self.go(Tab::Set); }
             if note && self.open { self.tab = Tab::Home; let n = self.now; self.open_day((n.y, n.mo, n.d)); }
         }
@@ -625,7 +763,10 @@ impl App {
         let base = a * (1. - sm(0., 0.5, ts)) * (1. - sm(0., 0.5, dr));
         let cy = rc.cy();
         let time = format!("{}:{:02}", self.now.h, self.now.mi);
-        if self.media_c() {
+        if !self.jobs.is_empty() || self.prep.is_some() {
+            self.g.op = base;
+            self.jobpill(rc);
+        } else if self.media_c() {
             let m = self.media.clone();
             self.g.op = base * (1. - sm(0., 0.5, pk));
             let x = rc.x + rc.h + 2.;
@@ -701,6 +842,17 @@ impl App {
                     self.g.text(&s, r(tx + 14. + w, rc.y, rc.right() - tx - w - 32., rc.h), F::Med, 13.5, T1, Al::L);
                 }
                 Toast::Info(ic, s) => { self.g.icon(ic, ix, cy, 18., rgb(0x64D2FF), 1.8, false); self.g.text(&s, full, F::Med, 13.5, T1, Al::L); }
+                Toast::Saved(t, _) => {
+                    self.g.circle(ix, cy, 12., rgb(0x34C759).a(0.2)); self.g.icon(icons::CHECK, ix, cy, 14., rgb(0x34C759), 2.4, false);
+                    let w = self.g.width("Скачано", F::Semi, 13.5);
+                    self.g.text("Скачано", r(tx, rc.y, w + 4., rc.h), F::Semi, 13.5, T1, Al::L);
+                    let sw = self.g.width("Показать", F::Med, 12.);
+                    let sx = rc.right() - 18. - sw;
+                    self.g.text(&t, r(tx + w + 10., rc.y, (sx - 30.) - (tx + w + 10.), rc.h), F::Reg, 12.5, T2, Al::L);
+                    self.g.icon(icons::FOLDER_SEARCH, sx - 12., cy, 14., rgb(0x64D2FF), 1.8, false);
+                    self.g.text("Показать", r(sx, rc.y, sw + 4., rc.h), F::Med, 12., rgb(0x64D2FF), Al::L);
+                }
+                Toast::DlFail(e) => { self.g.icon(icons::X, ix, cy, 17., rgb(0xFF453A), 2.2, false); self.g.text(&e, full, F::Med, 13.5, T1, Al::L); }
                 Toast::Update(v) => {
                     self.g.icon(icons::ARROW_DOWN, ix, cy, 18., rgb(0x64D2FF), 2., false);
                     self.g.text(&format!("Вышла версия {v}"), r(tx, rc.y, 170., rc.h), F::Semi, 13.5, T1, Al::L);
@@ -744,6 +896,7 @@ impl App {
         self.g.xf(k, cx, top, 0., 0.);
         self.g.op = a;
         if self.tr.is_some() { self.trv(top); self.g.xf(1., 0., 0., 0., 0.); self.g.op = 1.; return }
+        if self.dl.is_some() { self.dlv(top); self.g.xf(1., 0., 0., 0., 0.); self.g.op = 1.; return }
         let x0 = WW / 2. - 380.; let y0 = top;
         self.header(x0, y0);
         let tt = self.tt.v.clamp(0., 1.);
@@ -1427,10 +1580,10 @@ impl App {
         let (v, up) = self.slider("tint", r(g.x + 46., g.y + 47., g.w - 66., 6.), self.cfg.tint, T1);
         self.g.text(&format!("{} %", (self.cfg.tint * 100.).round() as i32), r(g.right() - 76., g.y + 10., 60., 20.), F::Semi, 12.5, T2, Al::R);
         if let Some(v) = v { self.cfg.tint = v; } if up { self.acts.push(Act::Save); }
-        let k = r(b.x + 384., b.y + 188., 340., 134.); self.tile(k);
-        for (i, (a, t)) in [("Alt + Q", "открыть или закрыть остров"), ("Alt + T", "перевести выделенное"), ("Enter", "запустить найденное"), ("Пробел", "пауза в плеере")].into_iter().enumerate() {
-            let y = k.y + 11. + 28. * i as f32; let kr = r(k.x + 14., y, 66., 23.); self.g.rrect(kr, 8., white(0.12)); self.g.text(a, kr, F::Med, 11.5, T1, Al::C);
-            self.g.text(t, r(k.x + 90., y, 170., 23.), F::Reg, 12., T2, Al::L);
+        let k = r(b.x + 384., b.y + 188., 340., 153.); self.tile(k);
+        for (i, (a, t)) in [("Alt + Q", "открыть или закрыть остров"), ("Alt + T", "перевести выделенное"), ("Alt + D", "скачать с YouTube"), ("Enter", "запустить найденное"), ("Пробел", "пауза в плеере")].into_iter().enumerate() {
+            let y = k.y + 11. + 27. * i as f32; let kr = r(k.x + 14., y, 72., 22.); self.g.rrect(kr, 8., white(0.12)); self.g.text(a, kr, F::Med, 11.5, T1, Al::C);
+            self.g.text(t, r(k.x + 96., y, if i >= 3 { 150. } else { 230. }, 22.), F::Reg, 12., T2, Al::L);
         }
         let a = r(k.right() - 74., k.bottom() - 42., 60., 28.); let h = self.hit(id("quit", 0), a);
         self.g.rrect(a, 14., rgb(0xFF453A).a(0.22 + 0.2 * h.h)); self.g.text("Выйти", a, F::Med, 12.5, rgb(0xFF8A80), Al::C); if h.click { self.acts.push(Act::Quit); }
@@ -1462,14 +1615,15 @@ impl App {
                 self.busy = true;
             }
         }
-        // about
-        let o = r(b.x + 384., b.y + 334., 340., 73.); self.tile(o);
-        self.g.text("Capsule — открытый проект", r(o.x + 16., o.y + 10., 220., 20.), F::Med, 13.5, T1, Al::L);
-        self.g.text("код и новые версии на GitHub", r(o.x + 16., o.y + 30., 220., 18.), F::Reg, 11.5, T2, Al::L);
-        let a = r(o.right() - 104., o.y + 10., 90., 26.); let h = self.hit(id("repo", 0), a);
-        self.g.rrect(a, 13., white(0.12 + 0.08 * h.h)); self.g.text("GitHub", a, F::Med, 12., T1, Al::C); if h.click { self.acts.push(Act::Repo); }
-        let a = r(o.right() - 104., o.y + 40., 90., 26.); let h = self.hit(id("tips", 0), a);
-        self.g.rrect(a, 13., white(0.12 + 0.08 * h.h)); self.g.text("Подсказки", a, F::Med, 12., T1, Al::C); if h.click { self.set_open(false); self.tour_start(); }
+        // about: one row, level with the update tile
+        let o = r(b.x + 384., b.y + 353., 340., 54.); self.tile(o);
+        self.g.text("Открытый проект", r(o.x + 16., o.y + 8., 150., 20.), F::Med, 13.5, T1, Al::L);
+        self.g.text("код и версии на GitHub", r(o.x + 16., o.y + 27., 150., 18.), F::Reg, 11.5, T2, Al::L);
+        for (i, (n, t)) in [("repo", "GitHub"), ("tips", "Подсказки")].into_iter().enumerate() {
+            let a = r(o.right() - 186. + 92. * i as f32, o.cy() - 15., 84., 30.); let h = self.hit(id(n, 0), a);
+            self.g.rrect(a, 15., white(0.12 + 0.08 * h.h)); self.g.text(t, a, F::Med, 12., T1, Al::C);
+            if h.click { if i == 0 { self.acts.push(Act::Repo); } else { self.set_open(false); self.tour_start(); } }
+        }
     }
 
     /// Fills the app with made-up data and renders one state (self-check mode).

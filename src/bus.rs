@@ -41,6 +41,14 @@ pub enum Ev {
     UpdProg(f32),
     UpdReady(String),
     UpdFail(String),
+    /// YouTube: title and best height, or what went wrong
+    DlInfo(u64, Result<(String, u32), String>),
+    DlThumb(u64, u32, u32, Vec<u8>),
+    /// progress 0..1 and stage (1 downloading, 2 joining or converting)
+    DlProg(u64, f32, u8),
+    DlDone(u64, Result<String, String>),
+    /// getting yt-dlp and FFmpeg ready the first time
+    DlPrep(f32, String),
 }
 pub const WM_WAKE: u32 = WM_APP + 1;
 

@@ -83,7 +83,26 @@ pub fn run(a: &[String]) {
     p.demo_secs(83 * 60 + 5); p.inp.m = (450. - 380. + 18. + 110. + 30., 60. + 8. + 79. - 52.); p.inp.inside = true; save(&mut p, "tools_hover"); p.inp.inside = false;
     p.demo_secs(25 * 60); p.demo_timer(734.); save(&mut p, "tools_run"); p.demo_secs(25 * 60);
     p.go(Tab::Set); save(&mut p, "settings");
-    p.upd = Some(("2.7.0".into(), "https://x/Capsule-Setup.exe".into(), String::new())); p.upd_st = 3; save(&mut p, "settings_upd");
+    {
+        // a made-up video picture: warm sunset bands
+        let (w, h) = (320u32, 180u32); let mut px = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h { for x in 0..w { let i = ((y * w + x) * 4) as usize; let t = y as f32 / h as f32; let sun = (((x as f32 - 210.).powi(2) + (y as f32 - 70.).powi(2)).sqrt() < 34.) as u8 as f32;
+            let r = 250. - 120. * t + sun * 5.; let g = 120. + 60. * (1. - t) + sun * 120.; let b = 90. + 120. * t; px[i] = b.min(255.) as u8; px[i + 1] = g.min(255.) as u8; px[i + 2] = r.min(255.) as u8; px[i + 3] = 255; } }
+        let th = Some((w, h, px));
+        p.set_open(false); p.dl_open("https://www.youtube.com/watch?v=dQw4w9WgXcQ"); p.acts.clear();
+        p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(2160), 0, th.clone()); save(&mut p, "dl_kind");
+        p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(2160), 1, th.clone()); save(&mut p, "dl_video");
+        p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(720), 1, th.clone()); save(&mut p, "dl_video720");
+        p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(2160), 2, th.clone()); save(&mut p, "dl_audio");
+        p.set_open(false);
+        p.demo_dl("Lofi Hip Hop — ночная смена (2 часа)", 0.42, 1, th.clone()); save(&mut p, "dl_progress");
+        p.demo_dl("Ещё один ролик", 0.1, 1, None); save(&mut p, "dl_two");
+        p.jobs.clear();
+        p.toast(Toast::Saved("Lofi Hip Hop — ночная смена (2 часа)".into(), String::new()), 100.); save(&mut p, "dl_saved");
+        p.toast(Toast::DlFail("YouTube просит войти — попробуй позже".into()), 100.); save(&mut p, "dl_fail"); p.toast = None; save(&mut p, "dl_after");
+        p.set_open(true); p.go(Tab::Set);
+    }
+    p.upd = Some(("2.9.0".into(), "https://x/Capsule-Setup.exe".into(), String::new())); p.upd_st = 3; save(&mut p, "settings_upd");
     p.upd_st = 2; p.upd = None; p.set_open(false);
     for i in 0..4u8 { p.tour = Some(i); p.toast(Toast::Tip(i), 100.); save(&mut p, &format!("tip{i}")); }
     p.tour = None; p.toast(Toast::Update("2.7.0".into()), 100.); save(&mut p, "upd_toast"); p.toast = None; p.go(Tab::Set);
