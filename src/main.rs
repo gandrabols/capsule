@@ -815,7 +815,12 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_SETCURSOR => { let c = match u.app.cursor { 1 => IDC_HAND, 2 => IDC_IBEAM, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } return LRESULT(1) }
             #[cfg(feature = "diag")]
             WM_KEYDOWN if { diag(&format!("key {}", w.0)); false } => {}
-            WM_KEYDOWN | WM_SYSKEYDOWN if [0x1B, 9, 0x0D, 0x25, 0x26, 0x27, 0x28].contains(&w.0) => { u.app.inp.keys.push(w.0 as u16); u.dirty = true; }
+            WM_KEYDOWN | WM_SYSKEYDOWN if [0x1B, 9, 0x0D, 0x25, 0x26, 0x27, 0x28, 0x24, 0x23, 0x2E].contains(&w.0) => {
+                // Shift and Ctrl ride along: 0x100 Shift (select), 0x200 Ctrl (by words)
+                let down = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+                let k = w.0 as u16 | if down(VK_SHIFT) { 0x100 } else { 0 } | if down(VK_CONTROL) { 0x200 } else { 0 };
+                u.app.inp.keys.push(k); u.dirty = true;
+            }
             WM_CHAR => {
                 let c = w.0 as u32;
                 if !(c == 9 || c == 13 || c == 27) { if (0xD800..0xE000).contains(&c) { return LRESULT(0) } if let Some(c) = char::from_u32(c) { u.app.inp.chars.push(c); u.dirty = true; } }

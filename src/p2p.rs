@@ -30,6 +30,8 @@ pub enum Cmd {
     /// someone asked to be a friend: yes or no
     Answer(String, bool),
     Poke(String, u8),
+    /// a short text message to a friend
+    Say(String, String),
     Send(String, Vec<String>),
     /// a file offered to us: take it or not
     Take(u64, bool),
@@ -45,6 +47,10 @@ pub enum PEv {
     Code(String),
     Request(String, String),
     Poke(String, u8),
+    /// a message from a friend: their id, name, the text
+    Msg(String, String, String),
+    /// our message reached them: their id
+    Said(String),
     Offer(u64, String, String, u64),
     Prog(u64, String, f32, bool),
     Got(u64, String),
@@ -266,6 +272,8 @@ async fn ready(ep: &Endpoint, secs: u64) -> Result<(), String> {
 }
 /// Two copies on one machine without internet (the self-check): no relay to wait for.
 fn offline_test() -> bool { cfg!(feature = "diag") && std::env::var("CAP_NORELAY").is_ok() }
+/// Messages are short: a line or two.
+pub const MSG_TEXT: usize = 300;
 const NO_RELAY: &str = "Нет связи с сервером друзей — включи VPN или разреши Capsule в антивирусе";
 
 /// A connection to a friend: the one we have if it is alive, else a new one (15 s to find them).
@@ -340,6 +348,13 @@ async fn command(ep: &Endpoint, st: &St, bus: &Bus, c: Cmd) {
                     bus.send(Ev::P2p(PEv::Info(format!("{name} в друзьях — узнает, когда будет в сети"))));
                 }
             } else { let _ = tell(ep, st, bus, id, json!({"t": "no"})).await; }
+        }
+        Cmd::Say(ids, text) => {
+            let Ok(id) = ids.parse::<EndpointId>() else { return };
+            let text: String = text.chars().take(MSG_TEXT).collect();
+            if tell(ep, st, bus, id, json!({"t": "msg", "text": text})).await { bus.send(Ev::P2p(PEv::Said(ids))); }
+            else if ready(ep, 0).await.is_err() { bus.send(Ev::P2p(PEv::Fail(NO_RELAY.into()))); }
+            else { bus.send(Ev::P2p(PEv::Fail(format!("{} не в сети — сообщение не ушло", name_of(st, &id))))); }
         }
         Cmd::Poke(ids, k) => {
             let Ok(id) = ids.parse::<EndpointId>() else { return };
@@ -430,6 +445,11 @@ async fn message(ep: &Endpoint, st: &St, bus: &Bus, c: &Connection, who: Endpoin
             Some(true)
         }
         _ if !is_friend => None,
+        "msg" => {
+            let text: String = m["text"].as_str().unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).take(MSG_TEXT).collect();
+            let text = text.trim().to_string(); if text.is_empty() { return Some(false) }
+            bus.send(Ev::P2p(PEv::Msg(who.to_string(), name_of(st, &who), text))); Some(true)
+        }
         "poke" => { bus.send(Ev::P2p(PEv::Poke(name_of(st, &who), m["k"].as_u64().unwrap_or(0).min(3) as u8))); Some(true) }
         "rename" => {
             let n = clean(m["name"].as_str().unwrap_or(""));
@@ -565,6 +585,7 @@ pub fn bot(role: &str) {
         if let Some(PEv::Code(c)) = wait(&rx, &log, "Code", 20) { let _ = std::fs::write(&shared, c); }
         if let Some(PEv::Request(id, _)) = wait(&rx, &log, "Request", 60) { let _ = p.send(Cmd::Answer(id, true)); }
         wait(&rx, &log, "Poke", 60);
+        if let Some(PEv::Msg(id, _, _)) = wait(&rx, &log, "Msg", 60) { let _ = p.send(Cmd::Say(id, "Привет, Боб! Всё дошло 👍".into())); }
         if let Some(PEv::Offer(fid, ..)) = wait(&rx, &log, "Offer", 60) { let _ = p.send(Cmd::Take(fid, true)); }
         wait(&rx, &log, "Got", 60);
     } else {
@@ -573,6 +594,9 @@ pub fn bot(role: &str) {
         let _ = p.send(Cmd::Join(code));
         let id = loop { match wait(&rx, &log, "Friends", 60) { Some(PEv::Friends(f)) if !f.is_empty() => break f[0].0.clone(), Some(_) => continue, None => return } };
         let _ = p.send(Cmd::Poke(id.clone(), 1));
+        let _ = p.send(Cmd::Say(id.clone(), "Привет, Алиса! Это сообщение".into()));
+        wait(&rx, &log, "Said", 60);
+        wait(&rx, &log, "Msg", 60);
         let f = home.join("hello.txt"); let _ = std::fs::write(&f, "Привет от Боба!\n".repeat(20000));
         let _ = p.send(Cmd::Send(id, vec![f.to_string_lossy().into_owned()]));
         wait(&rx, &log, "Sent", 60);

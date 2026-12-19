@@ -433,6 +433,101 @@ impl Gfx {
         unsafe { let mut m = DWRITE_TEXT_METRICS::default(); let _ = l.GetMetrics(&mut m); m.widthIncludingTrailingWhitespace }
     }
 
+    // ---- text editing: where a caret sits, which letter is under the mouse, what a selection covers ----
+    // Single lines are measured on the same layout `width` uses; wrapped text on the one `text2` draws at (w, 4000).
+    fn edit_layout(&mut self, s: &str, f: F, size: f32, w: f32, wrap: bool) -> Option<IDWriteTextLayout> {
+        if wrap { self.layout(s, f, size, w, 4000., Al::L, true) } else { self.layout(s, f, size, 2000., 40., Al::L, false) }
+    }
+    /// The UTF-16 position nearest to (x, y), measured from the text's top left.
+    pub fn hit_pos(&mut self, s: &str, f: F, size: f32, w: f32, wrap: bool, x: f32, y: f32) -> usize {
+        if s.is_empty() { return 0 }
+        let Some(l) = self.edit_layout(s, f, size, w, wrap) else { return 0 };
+        let yy = if wrap { y } else { 20. };
+        unsafe {
+            let (mut tr, mut ins) = (windows_core::BOOL(0), windows_core::BOOL(0)); let mut m = DWRITE_HIT_TEST_METRICS::default();
+            if l.HitTestPoint(x, yy, &mut tr, &mut ins, &mut m).is_ok() { return m.textPosition as usize + if tr.as_bool() { m.length as usize } else { 0 } }
+        }
+        // no hit-testing in this DirectWrite (Wine): measure the letters ourselves
+        let lines = self.fb_lines(s, f, size, w, wrap);
+        let lh = self.fb_lh(f, size);
+        let k = if wrap { ((y / lh).floor().max(0.) as usize).min(lines.len() - 1) } else { 0 };
+        let (a, b) = lines[k];
+        let chars: Vec<char> = s.chars().collect();
+        let (mut best, mut bd) = (a, f32::MAX);
+        for i in a..=b {
+            let px: String = chars[a..i].iter().collect();
+            let d = (self.width(&px, f, size) - x).abs();
+            if d < bd { bd = d; best = i; }
+        }
+        chars[..best].iter().map(|c| c.len_utf16()).sum()
+    }
+    fn fb_lh(&mut self, f: F, size: f32) -> f32 { self.text_h("Ag", f, size, 1000.).max(size) }
+    /// Lines as (first char, end char), breaking at spaces like DirectWrite would, and at line breaks.
+    fn fb_lines(&mut self, s: &str, f: F, size: f32, w: f32, wrap: bool) -> Vec<(usize, usize)> {
+        let c: Vec<char> = s.chars().collect();
+        if !wrap { return vec![(0, c.len())] }
+        let mut out = vec![]; let mut st = 0; let mut i = 0; let mut last_sp = None;
+        while i < c.len() {
+            if c[i] == '\n' { out.push((st, i)); st = i + 1; i += 1; last_sp = None; continue }
+            if c[i] == ' ' { last_sp = Some(i); }
+            let seg: String = c[st..=i].iter().collect();
+            if self.width(seg.trim_end(), f, size) > w && i > st {
+                let br = last_sp.filter(|&k| k > st).map(|k| k + 1).unwrap_or(i);
+                out.push((st, br)); st = br; last_sp = None; i = br; continue
+            }
+            i += 1;
+        }
+        out.push((st, c.len()));
+        out
+    }
+    /// Caret place for UTF-16 position `p`: x, top, line height.
+    pub fn pos_xy(&mut self, s: &str, f: F, size: f32, w: f32, wrap: bool, p: usize) -> (f32, f32, f32) {
+        let n = s.encode_utf16().count();
+        if n == 0 { return (0., 0., size * 1.33) }
+        let Some(l) = self.edit_layout(s, f, size, w, wrap) else { return (0., 0., size * 1.33) };
+        unsafe {
+            let (mut x, mut y) = (0f32, 0f32); let mut m = DWRITE_HIT_TEST_METRICS::default();
+            let r = if p >= n { l.HitTestTextPosition((n - 1) as u32, true, &mut x, &mut y, &mut m) } else { l.HitTestTextPosition(p as u32, false, &mut x, &mut y, &mut m) };
+            if r.is_err() {
+                let lines = self.fb_lines(s, f, size, w, wrap); let lh = self.fb_lh(f, size);
+                let chars: Vec<char> = s.chars().collect();
+                let cp = { let mut u = 0; let mut k = 0; for ch in &chars { if u >= p { break } u += ch.len_utf16(); k += 1; } k };
+                let li = lines.iter().rposition(|&(a, _)| a <= cp).unwrap_or(0);
+                let px: String = chars[lines[li].0..cp.max(lines[li].0)].iter().collect();
+                let y = if wrap { li as f32 * lh } else { 0. };
+                return (self.width(&px, f, size), y, lh)
+            }
+            // a caret after a line break belongs at the start of the next line
+            if p >= n && s.ends_with('\n') { return (0., m.top + m.height, m.height) }
+            (x, m.top, m.height)
+        }
+    }
+    /// The boxes a selection of UTF-16 positions a..b covers, relative to the text's top left.
+    pub fn range_rects(&mut self, s: &str, f: F, size: f32, w: f32, wrap: bool, a: usize, b: usize) -> Vec<R> {
+        if b <= a || s.is_empty() { return vec![] }
+        let Some(l) = self.edit_layout(s, f, size, w, wrap) else { return vec![] };
+        unsafe {
+            let mut v = vec![DWRITE_HIT_TEST_METRICS::default(); 64]; let mut n = 0u32;
+            if l.HitTestTextRange(a as u32, (b - a) as u32, 0., 0., Some(&mut v), &mut n).is_err() {
+                // measured by hand: one box per line the selection touches
+                let lines = self.fb_lines(s, f, size, w, wrap); let lh = self.fb_lh(f, size);
+                let chars: Vec<char> = s.chars().collect();
+                let to_c = |p: usize| { let mut u = 0; let mut k = 0; for ch in &chars { if u >= p { break } u += ch.len_utf16(); k += 1; } k };
+                let (ca, cb) = (to_c(a), to_c(b));
+                let mut out = vec![];
+                for (li, &(la, lb)) in lines.iter().enumerate() {
+                    let (x0, x1) = (ca.max(la), cb.min(lb)); if x0 >= x1 { continue }
+                    let w0 = { let t: String = chars[la..x0].iter().collect(); self.width(&t, f, size) };
+                    let w1 = { let t: String = chars[la..x1].iter().collect(); self.width(&t, f, size) };
+                    out.push(R { x: w0, y: if wrap { li as f32 * lh } else { 0. }, w: (w1 - w0).max(3.), h: lh });
+                }
+                return out
+            }
+            v.truncate(n as usize);
+            v.iter().map(|m| R { x: m.left, y: m.top, w: m.width.max(3.), h: m.height }).collect()
+        }
+    }
+
     /// Read the rendered frame back as RGBA-premultiplied rows (used by the self-check mode).
     pub fn readback(&self) -> Result<Vec<u8>> {
         unsafe {

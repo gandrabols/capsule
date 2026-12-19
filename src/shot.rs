@@ -148,6 +148,11 @@ pub fn run(a: &[String]) {
         p.set_open(false); p.demo_friends(false); p.demo_ask(0); save(&mut p, "ask_friend");
         p.demo_ask(1); save(&mut p, "ask_file"); p.asks.clear();
         p.toast(Toast::Poke("Ваня".into(), 1), 100.); save(&mut p, "poke"); p.toast = None;
+        p.toast(Toast::Msg("a".into(), "Ваня".into(), "Ты где? Мы уже у входа".into()), 100.); save(&mut p, "msg_short");
+        p.toast(Toast::Msg("a".into(), "Мама".into(), "Не забудь купить хлеб и молоко по дороге домой, и позвони бабушке".into()), 100.); save(&mut p, "msg_long"); p.toast = None;
+        p.set_open(false); p.demo_friends(false); p.set_open(true); p.go(Tab::Friends); p.demo_chat(); p.acts.clear(); save(&mut p, "chat");
+        p.set_open(false); p.demo_friends(false); for l in p.demo_edit() { log(l); } p.acts.clear(); save(&mut p, "edit_code");
+        p.set_open(false); p.tr_open(""); p.paste("Bonjour, je voudrais réserver une table pour deux personnes ce soir vers vingt heures, si possible près de la fenêtre. Merci beaucoup et à bientôt !"); p.demo_tr_sel(); p.acts.clear(); save(&mut p, "tr_edit"); p.set_open(false);
         p.demo_drop(true, 3); save(&mut p, "drop_friend");
         p.demo_drop(true, 2); save(&mut p, "drop_nobg");
         p.demo_drop(false, 1); save(&mut p, "drop_plain");

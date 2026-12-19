@@ -73,9 +73,9 @@ fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tab { Home, Desk, Shelf, Tools, Friends, Set }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Focus { Search, Task, City, Note, Tr, Name, Code }
+pub enum Focus { Search, Task, City, Note, Tr, Name, Code, Msg }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Toast { Poke(String, u8), Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
+pub enum Toast { Poke(String, u8), Msg(String, String, String), Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
     Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), ToBox(String), Sfx(crate::sfx::Sfx), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
@@ -130,11 +130,25 @@ pub struct Now { pub y: i32, pub mo: u32, pub d: u32, pub wd: u32, pub h: u32, p
 
 pub struct Links { pub media: Option<Sender<media::Cmd>>, pub audio: Option<Sender<audio::Cmd>>, pub sys: Option<Sender<sys::Cmd>>, pub desk: Option<Sender<desk::Cmd>> }
 
+/// The caret and selection of the focused text field (in characters), and a little undo.
+#[derive(Default)]
+struct Ed { foc: Option<Focus>, caret: usize, anchor: usize, len: usize, undo: Vec<(String, usize)>, undo_t: f32, last: (f32, usize), word: bool, tr_iw: f32 }
+/// One line of a chat with a friend: mine or theirs, the text, and (for mine) whether it arrived.
+#[derive(Clone)]
+struct Line { mine: bool, text: String, ok: bool }
+
+fn bi(s: &str, c: usize) -> usize { s.char_indices().nth(c).map(|x| x.0).unwrap_or(s.len()) }
+fn u16i(s: &str, c: usize) -> usize { s.chars().take(c).map(|x| x.len_utf16()).sum() }
+fn ci(s: &str, u: usize) -> usize { let mut n = 0; let mut k = 0; for ch in s.chars() { if n >= u { break } n += ch.len_utf16(); k += 1; } k }
+fn word_l(s: &str, i: usize) -> usize { let c: Vec<char> = s.chars().collect(); let mut i = i.min(c.len()); while i > 0 && c[i - 1].is_whitespace() { i -= 1 } while i > 0 && !c[i - 1].is_whitespace() { i -= 1 } i }
+fn word_r(s: &str, i: usize) -> usize { let c: Vec<char> = s.chars().collect(); let mut i = i.min(c.len()); while i < c.len() && !c[i].is_whitespace() { i += 1 } while i < c.len() && c[i].is_whitespace() { i += 1 } i }
+fn maxlen(f: Focus) -> usize { match f { Focus::Tr => 5000, Focus::Code => 400, Focus::Msg => crate::p2p::MSG_TEXT, _ => 200 } }
+
 pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring, mo: Motion,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
@@ -226,7 +240,7 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.), mo: Motion::default(),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
@@ -307,9 +321,9 @@ impl App {
     pub fn toast(&mut self, t: Toast, sec: f32) {
         {
             use crate::sfx::Sfx;
-            let s = match &t { Toast::Saved(..) => Some(Sfx::Done), Toast::DlFail(_) => Some(Sfx::Error), Toast::Poke(..) => Some(Sfx::Poke), Toast::Update(_) => Some(Sfx::Ask), Toast::Info(ic, _) if *ic == icons::COPY => Some(Sfx::Tick), _ => None };
+            let s = match &t { Toast::Saved(..) => Some(Sfx::Done), Toast::DlFail(_) => Some(Sfx::Error), Toast::Poke(..) | Toast::Msg(..) => Some(Sfx::Poke), Toast::Update(_) => Some(Sfx::Ask), Toast::Info(ic, _) if *ic == icons::COPY => Some(Sfx::Tick), _ => None };
             if let Some(s) = s { self.sfx(s); }
-            match &t { Toast::Saved(..) => self.mo.emote(Emote::Gulp), Toast::DlFail(_) => self.mo.emote(Emote::Shake), Toast::Poke(..) => self.mo.emote(Emote::Hop), Toast::TimerDone => { self.mo.emote(Emote::Pulse); self.mo.pulse = 1.1; } _ => {} }
+            match &t { Toast::Saved(..) => self.mo.emote(Emote::Gulp), Toast::DlFail(_) => self.mo.emote(Emote::Shake), Toast::Poke(..) | Toast::Msg(..) => self.mo.emote(Emote::Hop), Toast::TimerDone => { self.mo.emote(Emote::Pulse); self.mo.pulse = 1.1; } _ => {} }
         }
         if let Some((Toast::TimerDone, u)) = &self.toast { if *u > Instant::now() && t != Toast::TimerDone { return } }
         self.toast_last = t.clone();
@@ -362,12 +376,12 @@ impl App {
             if let Some(t) = &self.tr { return (640., t.h) }
             if self.dl.is_some() { return (540., 126.) }
             if let Some(c) = &self.cheat { return (860., c.h) }
-            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), Tab::Friends => (760., 422.), _ => (760., 372.) } };
+            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), Tab::Friends => (760., if self.fr_msg.is_some() { 500. } else { 422. }), _ => (760., 372.) } };
         }
         if self.dropping { return ([0., 0., 430., 600., 760.][self.zones().len()], 104.) }
         if !self.asks.is_empty() && !self.toast_on() { return (460., 44.) }
         if self.toast_on() {
-            return match &self.toast_last { Toast::Poke(..) => (330., 44.), Toast::Info(_, s) => ((s.chars().count() as f32 * 7.2 + 72.).clamp(300., 520.), 42.), Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
+            return match &self.toast_last { Toast::Poke(..) => (330., 44.), Toast::Msg(_, w, t) => { let n = (w.chars().count() + t.chars().count()) as f32; if n > 48. { (520., 64.) } else { ((n * 7.4 + 96.).clamp(300., 520.), 44.) } } Toast::Info(_, s) => ((s.chars().count() as f32 * 7.2 + 72.).clamp(300., 520.), 42.), Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
         if let Some(v) = self.voice { return (if v == 0 { 280. } else { 230. }, 40.) }
         if !self.jobs.is_empty() || self.prep.is_some() { return (380., 40.) }
@@ -437,8 +451,73 @@ impl App {
         let mut paths = std::collections::HashSet::new();
         self.results = v.into_iter().filter(|x| paths.insert(x.3.path.clone())).filter(|x| x.3.cat != Cat::Apps || seen.insert(x.3.low.clone())).take(60).map(|x| x.3.clone()).collect();
     }
-    pub fn paste(&mut self, s: &str) { if self.focus == Focus::Tr { let s: String = s.chars().take(5000).collect(); self.tr_in.push_str(&s); self.tr_edited(); return } let s: String = s.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(if self.focus == Focus::Code { 400 } else { 200 }).collect(); self.field().push_str(&s); self.typed(); }
-    fn field(&mut self) -> &mut String { match self.focus { Focus::Search => &mut self.search, Focus::Task => &mut self.task_in, Focus::City => &mut self.city_in, Focus::Note => &mut self.note_in, Focus::Tr => &mut self.tr_in, Focus::Name => &mut self.name_in, Focus::Code => &mut self.code_in } }
+    /// Ctrl+V: the text goes where the caret is, over the selection. Only the translation field takes several lines.
+    pub fn paste(&mut self, s: &str) {
+        let s: String = if self.focus == Focus::Tr { s.replace("\r\n", "\n").chars().filter(|c| *c == '\n' || !c.is_control()).collect() }
+            else { s.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).collect() };
+        self.ed_replace(&s);
+    }
+    fn field(&mut self) -> &mut String { match self.focus { Focus::Search => &mut self.search, Focus::Task => &mut self.task_in, Focus::City => &mut self.city_in, Focus::Note => &mut self.note_in, Focus::Tr => &mut self.tr_in, Focus::Name => &mut self.name_in, Focus::Code => &mut self.code_in, Focus::Msg => &mut self.msg_in } }
+    fn fstr(&self, f: Focus) -> &str { match f { Focus::Search => &self.search, Focus::Task => &self.task_in, Focus::City => &self.city_in, Focus::Note => &self.note_in, Focus::Tr => &self.tr_in, Focus::Name => &self.name_in, Focus::Code => &self.code_in, Focus::Msg => &self.msg_in } }
+
+    // ---------- text editing: a caret that can go anywhere, selection, undo ----------
+    /// The caret belongs to the focused field; a new field, or text changed from outside, puts it at the end.
+    fn ed_sync(&mut self) {
+        let n = self.fstr(self.focus).chars().count();
+        if self.ed.foc != Some(self.focus) { self.ed.foc = Some(self.focus); self.ed.undo.clear(); self.ed.caret = n; self.ed.anchor = n; self.ed.word = false; }
+        else if n != self.ed.len { self.ed.caret = n; self.ed.anchor = n; }
+        self.ed.len = n;
+    }
+    fn ed_sel(&self) -> (usize, usize) { (self.ed.caret.min(self.ed.anchor), self.ed.caret.max(self.ed.anchor)) }
+    /// Put `ins` in place of the selection (or at the caret).
+    fn ed_replace(&mut self, ins: &str) {
+        self.ed_sync();
+        let f = self.focus; let (a, b) = self.ed_sel();
+        let cur = self.fstr(f).chars().count();
+        let room = maxlen(f).saturating_sub(cur - (b - a));
+        let ins: String = ins.chars().take(room).collect();
+        if a == b && ins.is_empty() { return }
+        // one undo step per burst of typing
+        if self.t - self.ed.undo_t > 0.8 || b - a > 1 || ins.chars().count() > 1 || ins == " " || self.ed.undo.is_empty() { self.ed.undo.push((self.fstr(f).to_string(), self.ed.caret)); if self.ed.undo.len() > 80 { self.ed.undo.remove(0); } }
+        self.ed.undo_t = self.t;
+        let st = self.field(); let (ba, bb) = (bi(st, a), bi(st, b)); st.replace_range(ba..bb, &ins);
+        let k = a + ins.chars().count(); self.ed.caret = k; self.ed.anchor = k; self.ed.len = self.fstr(f).chars().count();
+        self.edited();
+    }
+    fn edited(&mut self) { if self.focus == Focus::Tr { self.tr_edited() } else { self.typed() } }
+    fn ed_to(&mut self, to: usize, extend: bool) { self.ed_sync(); self.ed.caret = to.min(self.ed.len); if !extend { self.ed.anchor = self.ed.caret; } self.ed.word = false; self.busy = true; }
+    fn ed_undo(&mut self) {
+        self.ed_sync();
+        let Some((t, c)) = self.ed.undo.pop() else { return };
+        *self.field() = t; let n = self.fstr(self.focus).chars().count();
+        self.ed.len = n; self.ed.caret = c.min(n); self.ed.anchor = self.ed.caret; self.edited();
+    }
+    /// A press in a field at letter `p`: the caret goes there; a second press right after takes the whole word.
+    fn ed_press(&mut self, p: usize) {
+        let s = self.fstr(self.focus).to_string();
+        let dbl = self.t - self.ed.last.0 < 0.4 && (self.ed.last.1 as isize - p as isize).abs() <= 1;
+        self.ed.last = (self.t, p);
+        if dbl {
+            let c: Vec<char> = s.chars().collect(); let p = p.min(c.len());
+            let (mut a, mut b) = (p, p);
+            while a > 0 && !c[a - 1].is_whitespace() { a -= 1 } while b < c.len() && !c[b].is_whitespace() { b += 1 }
+            self.ed.anchor = a; self.ed.caret = b; self.ed.word = true;
+        } else { self.ed.caret = p; self.ed.anchor = p; self.ed.word = false; }
+        self.busy = true;
+    }
+    /// The translation text: a line up or down, or the start or end of the line, by where the letters really are.
+    fn tr_line(&mut self, dir: i32, extend: bool) {
+        let s = self.tr_in.clone(); let iw = self.ed.tr_iw.max(10.);
+        let (x, y, h) = self.g.pos_xy(&s, F::Reg, 13.5, iw, true, u16i(&s, self.ed.caret));
+        let n = s.chars().count();
+        let to = match dir {
+            -1 => if y < h * 0.5 { 0 } else { ci(&s, self.g.hit_pos(&s, F::Reg, 13.5, iw, true, x, y - h * 0.5)) },
+            1 => { let full = self.g.text_h(&s, F::Reg, 13.5, iw); if y + h * 1.5 > full { n } else { ci(&s, self.g.hit_pos(&s, F::Reg, 13.5, iw, true, x, y + h * 1.5)) } }
+            2 => ci(&s, self.g.hit_pos(&s, F::Reg, 13.5, iw, true, -10., y + h * 0.5)),
+            _ => ci(&s, self.g.hit_pos(&s, F::Reg, 13.5, iw, true, 99999., y + h * 0.5)),
+        };
+        self.ed_to(to, extend);
+    }
     fn typed(&mut self) { if self.focus == Focus::Search { self.sel = 0; self.scroll = (0., 0.); self.refilter(); let (w, h) = self.target(); self.w.set(w, 0.32, 0.80); self.h.set(h, 0.34, 0.76); } self.busy = true; }
     fn cmd(&self, c: media::Cmd) { if let Some(m) = &self.l.media { let _ = m.send(c); } }
     fn aud(&self, c: audio::Cmd) { if let Some(m) = &self.l.audio { let _ = m.send(c); } }
@@ -447,16 +526,22 @@ impl App {
         let chars = std::mem::take(&mut self.inp.chars);
         if !self.open { return }
         if self.dl.is_some() {
-            for k in keys { match k { 0x1B | 0x08 => self.dl_back(), 0x25 | 0x26 => self.dl_sel(-1), 0x27 | 0x28 => self.dl_sel(1), 0x0D => { let s = self.dl.as_ref().map(|d| d.sel).unwrap_or(0); self.dl_pick(s) } _ => {} } }
+            for k in keys { match k & 0xFF { 0x1B | 0x08 => self.dl_back(), 0x25 | 0x26 => self.dl_sel(-1), 0x27 | 0x28 => self.dl_sel(1), 0x0D => { let s = self.dl.as_ref().map(|d| d.sel).unwrap_or(0); self.dl_pick(s) } _ => {} } }
             for c in chars { match c { '1' => self.dl_pick(0), '2' => self.dl_pick(1), _ => {} } }
             return
         }
         let cols = 8usize;
         for k in keys {
-            match k {
-                0x1B => if self.tr.is_some() { self.set_open(false) } else if self.day.is_some() { self.close_day() } else if self.focus != Focus::Search { self.focus = Focus::Search } else if !self.search.is_empty() { self.search.clear(); self.typed() } else { self.set_open(false) },
+            let (sh, ct) = (k & 0x100 != 0, k & 0x200 != 0);
+            self.ed_sync();
+            // the arrows edit text wherever there is text to edit; with an empty search they walk the grid
+            let txt = self.focus != Focus::Search || !self.search.is_empty();
+            let s = self.fstr(self.focus).to_string();
+            match k & 0xFF {
+                0x1B => if self.tr.is_some() { self.set_open(false) } else if self.day.is_some() { self.close_day() } else if self.focus == Focus::Msg { self.fr_msg = None; self.focus = Focus::Search } else if self.focus != Focus::Search { self.focus = Focus::Search } else if !self.search.is_empty() { self.search.clear(); self.typed() } else { self.set_open(false) },
                 0x09 if self.tr.is_some() => {}
                 0x09 => { let t = [Tab::Home, Tab::Desk, Tab::Shelf, Tab::Tools, Tab::Friends, Tab::Set]; let i = t.iter().position(|x| *x == self.tab).unwrap(); self.go(t[(i + 1) % 6]); }
+                0x0D if sh && self.focus == Focus::Tr => self.ed_replace("\n"),
                 0x0D => match self.focus {
                     Focus::Search => if let Some(i) = self.results.get(self.sel).cloned() { self.launch(i) },
                     Focus::Task => { let t = self.task_in.trim().to_string(); if !t.is_empty() { self.cfg.tasks.insert(0, (t, false)); self.task_in.clear(); self.acts.push(Act::Save); } }
@@ -465,7 +550,15 @@ impl App {
                     Focus::Tr => self.tr_go(),
                     Focus::Name => self.name_done(),
                     Focus::Code => self.code_go(),
+                    Focus::Msg => self.msg_send(),
                 },
+                0x25 if txt => { let (a, _) = self.ed_sel(); let to = if ct { word_l(&s, self.ed.caret) } else if !sh && self.ed.caret != self.ed.anchor { a } else { self.ed.caret.saturating_sub(1) }; self.ed_to(to, sh) }
+                0x27 if txt => { let (_, b) = self.ed_sel(); let to = if ct { word_r(&s, self.ed.caret) } else if !sh && self.ed.caret != self.ed.anchor { b } else { self.ed.caret + 1 }; self.ed_to(to, sh) }
+                0x24 if txt => if self.focus == Focus::Tr && !ct { self.tr_line(2, sh) } else { self.ed_to(0, sh) },
+                0x23 if txt => if self.focus == Focus::Tr && !ct { self.tr_line(3, sh) } else { let n = s.chars().count(); self.ed_to(n, sh) },
+                0x26 if self.focus == Focus::Tr => self.tr_line(-1, sh),
+                0x28 if self.focus == Focus::Tr => self.tr_line(1, sh),
+                0x2E if txt => { if self.ed.caret == self.ed.anchor { self.ed.anchor = if ct { word_r(&s, self.ed.caret) } else { (self.ed.caret + 1).min(self.ed.len) }; } self.ed_replace("") }
                 0x27 => self.sel = (self.sel + 1).min(self.results.len().saturating_sub(1)),
                 0x25 => self.sel = self.sel.saturating_sub(1),
                 0x28 => self.sel = (self.sel + cols).min(self.results.len().saturating_sub(1)),
@@ -474,13 +567,19 @@ impl App {
             }
         }
         for c in chars {
+            self.ed_sync();
             match c {
-                '\u{8}' => { self.field().pop(); if self.focus == Focus::Tr { self.tr_edited() } else { self.typed() } }
-                '\u{7f}' => { let f = self.field(); let t = f.trim_end().rfind(' ').map(|i| i + 1).unwrap_or(0); f.truncate(t); self.typed() }
+                '\u{8}' => { if self.ed.caret == self.ed.anchor { self.ed.anchor = self.ed.caret.saturating_sub(1); } self.ed_replace("") }
+                '\u{7f}' => { if self.ed.caret == self.ed.anchor { self.ed.anchor = word_l(self.fstr(self.focus), self.ed.caret); } self.ed_replace("") }
                 '\u{16}' => self.acts.push(Act::Paste),
+                '\u{1}' => { self.ed.anchor = 0; self.ed.caret = self.ed.len; self.busy = true; }
+                '\u{3}' | '\u{18}' => {
+                    let (a, b) = self.ed_sel();
+                    if a < b { let t: String = self.fstr(self.focus).chars().skip(a).take(b - a).collect(); self.acts.push(Act::Copy(t)); if c == '\u{18}' { self.ed_replace("") } }
+                }
+                '\u{1a}' => self.ed_undo(),
                 ' ' if self.focus == Focus::Search && self.search.is_empty() => if self.media.on { self.cmd(media::Cmd::Toggle) },
-                c if !c.is_control() && self.focus == Focus::Tr => { if self.tr_in.chars().count() < 5000 { self.tr_in.push(c); self.tr_edited(); } }
-                c if !c.is_control() => { if self.field().chars().count() < 200 { self.field().push(c); self.typed() } }
+                c if !c.is_control() => self.ed_replace(&c.to_string()),
                 _ => {}
             }
         }
@@ -535,13 +634,20 @@ impl App {
     pub fn p2p_pick(&mut self, f: Vec<String>) { self.fr_send = f; self.set_open(true); self.go(Tab::Friends); self.busy = true; }
     /// Files dropped on a friend's row in the open tab (or a row clicked while files wait).
     pub fn friend_at(&self, m: (f32, f32)) -> Option<String> {
-        let (w, _) = (760., 0.);
-        let x0 = WW / 2. - w / 2. + 9. + 384.;
-        let y0 = TOP + 9. + 62. + 46.;
-        if self.tab != Tab::Friends || !self.open || m.0 < x0 || m.0 > x0 + 340. { return None }
-        let i = ((m.1 - y0) / 44.).floor();
-        if i < 0. { return None }
-        self.friends.get(i as usize).map(|f| f.0.clone())
+        if self.tab != Tab::Friends || !self.open { return None }
+        self.fr_rows.iter().find(|(_, r)| r.has(m)).map(|(id, _)| id.clone())
+    }
+    /// The chat with a friend opens in their row, ready to type.
+    fn chat_open(&mut self, id: String) { self.fr_msg = Some(id); self.fr_rm = None; self.msg_in.clear(); self.focus = Focus::Msg; self.busy = true; }
+    fn chat_add(&mut self, id: &str, l: Line) { let v = self.chat.entry(id.to_string()).or_default(); v.push(l); if v.len() > 30 { v.remove(0); } }
+    fn msg_send(&mut self) {
+        let Some(id) = self.fr_msg.clone() else { return };
+        let t = self.msg_in.trim().to_string();
+        if t.is_empty() { return }
+        self.p2p_up();
+        self.acts.push(Act::P2p(crate::p2p::Cmd::Say(id.clone(), t.clone())));
+        self.chat_add(&id, Line { mine: true, text: t, ok: false });
+        self.msg_in.clear(); self.busy = true;
     }
     pub fn mouse(&self) -> (f32, f32) { self.inp.m }
     pub fn p2p_send(&mut self, id: String, f: Vec<String>) { if !f.is_empty() { self.acts.push(Act::P2p(crate::p2p::Cmd::Send(id, f))); } self.fr_send.clear(); self.busy = true; }
@@ -554,6 +660,13 @@ impl App {
             PEv::Request(k, who) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
             PEv::Offer(fid, who, file, size) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.push(Ask { kind: 1, key: String::new(), fid, who, what: format!("{file} · {}", human(size)) }); self.toast = None; }
             PEv::Poke(who, k) => { self.poke_t = 1.; self.toast(Toast::Poke(who, k), 3.5); }
+            PEv::Msg(id, who, text) => {
+                self.chat_add(&id, Line { mine: false, text: text.clone(), ok: true });
+                // reading it right now in the open chat needs no toast, only the sound
+                if self.open && self.fr_msg.as_deref() == Some(id.as_str()) && self.tab == Tab::Friends { self.sfx(crate::sfx::Sfx::Poke); }
+                else { self.poke_t = 1.; self.toast(Toast::Msg(id, who, text), 8.); }
+            }
+            PEv::Said(id) => { if let Some(l) = self.chat.get_mut(&id).and_then(|v| v.iter_mut().rev().find(|l| l.mine && !l.ok)) { l.ok = true; } }
             PEv::Prog(fid, title, p, _in) => {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
                 else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, thumb: None, bmp: None }); }
@@ -670,34 +783,82 @@ impl App {
         let drop_over = self.dropping;
         let kinds = [icons::HAND, icons::HEART, icons::FLAME, icons::THUMBS_UP];
         let mut act: Option<(usize, u8)> = None;
-        for (i, (fid, name)) in self.friends.clone().into_iter().enumerate().take(7) {
-            let row = r(rt.x + 8., y0 + i as f32 * 44., rt.w - 16., 40.);
-            let h = self.hit(id("fr", i), row);
+        if self.focus != Focus::Msg && self.msg_in.is_empty() { self.fr_msg = None; }
+        if self.fr_msg.as_ref().map(|m| !self.friends.iter().any(|f| &f.0 == m)).unwrap_or(false) { self.fr_msg = None; }
+        self.fr_rows.clear();
+        let mut y = y0;
+        let mut shown = 0;
+        for (i, (fid, name)) in self.friends.clone().into_iter().enumerate() {
+            let chat = self.fr_msg.as_deref() == Some(fid.as_str());
+            // the open chat: the last lines that fit, newest at the bottom, then the field to type in
+            let lines: Vec<Line> = if chat { self.chat.get(&fid).cloned().unwrap_or_default() } else { vec![] };
+            let tw = rt.w - 16. - 40.;
+            let mut lh = vec![]; let mut tot = 0.;
+            for l in lines.iter().rev() { let h = self.g.text_h(&l.text, F::Reg, 12.5, tw - 26.).max(16.) + 10.; if tot + h > 150. { break } tot += h; lh.push((l.clone(), h)); }
+            lh.reverse();
+            let rh = if chat { 40. + tot + 44. } else { 40. };
+            if y + rh > rt.bottom() - 30. { break }
+            shown += 1;
+            let row = r(rt.x + 8., y, rt.w - 16., rh);
+            let top = r(row.x, row.y, row.w, 40.);
+            self.fr_rows.push((fid.clone(), row));
+            let h = self.hit(id("fr", i), top);
             let hot = h.over && (drop_over || !self.fr_send.is_empty());
-            self.g.rrect(row, 14., if hot { blue.a(0.22) } else { white(0.05 * h.h) });
-            self.avatar(&name, row.x + 22., row.cy(), 14.);
-            self.g.text(&name, r(row.x + 44., row.y, 110., row.h), F::Med, 13.5, T1, Al::L);
-            if !self.fr_send.is_empty() { if h.click { act = Some((i, 9)); } continue }
+            self.g.rrect(row, 14., if hot { blue.a(0.22) } else if chat { white(0.06) } else { white(0.05 * h.h) });
+            self.avatar(&name, row.x + 22., top.cy(), 14.);
+            y += rh + 4.;
+            if !self.fr_send.is_empty() { self.g.text(&name, r(row.x + 44., row.y, 200., 40.), F::Med, 13.5, T1, Al::L); if h.click { act = Some((i, 9)); } continue }
+            if chat {
+                self.g.text(&name, r(row.x + 44., row.y, row.w - 90., 40.), F::Med, 13.5, T1, Al::L);
+                let xb = r(row.right() - 36., top.cy() - 14., 28., 28.); let hx = self.hit(id("chx", i), xb);
+                self.g.circle(xb.cx(), xb.cy(), 13., white(0.06 + 0.1 * hx.h)); self.g.icon(icons::X, xb.cx(), xb.cy(), 12., T1, 2., false);
+                if hx.click { self.fr_msg = None; self.msg_in.clear(); self.focus = Focus::Search; }
+                let mut ly = row.y + 40.;
+                if lh.is_empty() { }
+                for (l, h) in &lh {
+                    // mine on the right in blue, theirs on the left
+                    let bw = (self.g.width(&l.text, F::Reg, 12.5) + 22.).min(tw);
+                    let bx = if l.mine { row.right() - 12. - bw } else { row.x + 12. };
+                    let b = r(bx, ly + 2., bw, h - 6.);
+                    self.g.rrect(b, 11., if l.mine { blue.a(if l.ok { 0.30 } else { 0.16 }) } else { white(0.10) });
+                    self.g.text2(&l.text, r(b.x + 11., b.y + 2., b.w - 18., b.h), F::Reg, 12.5, T1, Al::L, true);
+                    ly += h;
+                }
+                let inp = r(row.x + 8., row.bottom() - 40., row.w - 56., 34.);
+                self.input("msg", inp, Focus::Msg, &format!("Сообщение для {name}"), None);
+                let sb = r(row.right() - 42., row.bottom() - 40., 34., 34.); let hs = self.hit(id("snd", i), sb);
+                let can = !self.msg_in.trim().is_empty();
+                self.g.circle(sb.cx(), sb.cy(), 17., if can { blue.a(0.35 + 0.2 * hs.h) } else { white(0.08) });
+                self.g.icon(icons::SEND, sb.cx() - 1., sb.cy() + 1., 15., if can { T1 } else { T3 }, 1.9, false);
+                if hs.click { self.msg_send(); self.focus = Focus::Msg; }
+                continue
+            }
+            self.g.text(&name, r(row.x + 44., row.y, row.w - 44. - 206., 40.), F::Med, 13.5, T1, Al::L);
             if self.fr_rm.as_deref() == Some(fid.as_str()) {
                 // removing asks once more, right in the row
-                let y = r(row.right() - 168., row.cy() - 14., 92., 28.); let hy = self.hit(id("rmy", i), y);
-                self.g.rrect(y, 14., rgb(0xFF453A).a(0.25 + 0.2 * hy.h)); self.g.text("Удалить", y, F::Med, 12., rgb(0xFF6961), Al::C);
-                let nb = r(row.right() - 70., row.cy() - 14., 62., 28.); let hn = self.hit(id("rmn", i), nb);
+                let yb = r(row.right() - 168., top.cy() - 14., 92., 28.); let hy = self.hit(id("rmy", i), yb);
+                self.g.rrect(yb, 14., rgb(0xFF453A).a(0.25 + 0.2 * hy.h)); self.g.text("Удалить", yb, F::Med, 12., rgb(0xFF6961), Al::C);
+                let nb = r(row.right() - 70., top.cy() - 14., 62., 28.); let hn = self.hit(id("rmn", i), nb);
                 self.g.rrect(nb, 14., white(0.08 + 0.08 * hn.h)); self.g.text("Нет", nb, F::Med, 12., T1, Al::C);
                 if hy.click { act = Some((i, 8)); self.fr_rm = None; } if hn.click { self.fr_rm = None; }
                 continue
             }
+            // write a message, then the four quick reactions, then remove
+            let mb = r(row.right() - 202., top.cy() - 14., 28., 28.); let hm = self.hit(id("msgb", i), mb);
+            let unread = self.chat.get(&fid).and_then(|v| v.last()).map(|l| !l.mine).unwrap_or(false);
+            self.g.circle(mb.cx(), mb.cy(), 14., blue.a(0.14 + 0.2 * hm.h)); self.g.icon(icons::MESSAGE_CIRCLE, mb.cx(), mb.cy(), 14., if unread { blue } else { T1.a(0.7 + 0.3 * hm.h) }, 1.8, false);
+            if hm.click || (h.click && h.over && self.inp.m.0 < mb.x) { self.chat_open(fid.clone()); }
             for (k, ic) in kinds.iter().enumerate() {
-                let c = r(row.right() - 168. + k as f32 * 34., row.cy() - 14., 28., 28.); let hk = self.hit(id("pk", i * 8 + k), c);
+                let c = r(row.right() - 168. + k as f32 * 34., top.cy() - 14., 28., 28.); let hk = self.hit(id("pk", i * 8 + k), c);
                 self.g.circle(c.cx(), c.cy(), 14., white(0.06 + 0.12 * hk.h)); self.g.icon(*ic, c.cx(), c.cy(), 14., T1.a(0.6 + 0.4 * hk.h), 1.8, false);
                 if hk.click { act = Some((i, k as u8)); }
             }
-            let d = r(row.right() - 30., row.cy() - 14., 28., 28.); let hd = self.hit(id("frd", i), d);
+            let d = r(row.right() - 30., top.cy() - 14., 28., 28.); let hd = self.hit(id("frd", i), d);
             self.g.icon(icons::TRASH_2, d.cx(), d.cy(), 13., if hd.h > 0.5 { rgb(0xFF453A) } else { T3 }, 1.8, false);
             if hd.click { self.fr_rm = Some(fid.clone()); }
         }
-        if n > 7 { self.g.text(&format!("и ещё {}", n - 7), r(rt.x, rt.bottom() - 44., rt.w, 18.), F::Reg, 12., T3, Al::C); }
-        if n > 0 { self.g.text(if self.fr_send.is_empty() { "Перетащи файл на друга — он отправится ему" } else { "Нажми на друга" }, r(rt.x + 12., rt.bottom() - 26., rt.w - 24., 18.), F::Reg, 11., T3, Al::C); }
+        if n > shown { self.g.text(&format!("и ещё {}", n - shown), r(rt.x + 12., rt.bottom() - 26., rt.w - 24., 18.), F::Reg, 11.5, T3, Al::C); }
+        else if n > 0 { self.g.text(if self.fr_send.is_empty() { "Перетащи файл на друга — он отправится ему" } else { "Нажми на друга" }, r(rt.x + 12., rt.bottom() - 26., rt.w - 24., 18.), F::Reg, 11., T3, Al::C); }
         if let Some((i, k)) = act {
             let fid = self.friends[i].0.clone();
             match k {
@@ -903,6 +1064,43 @@ impl App {
         self.fr_code = if code { Some("CAPSULE-AGVRUN-SLLINV-5WPFUK-JYRCMW-IS63EN-EFV43R-HNLZZC-OGLRZI-IUE5TY".into()) } else { None };
     }
     pub fn demo_ask(&mut self, kind: u8) { self.asks.clear(); self.asks.push(Ask { kind, key: "a".into(), fid: 1, who: "Ваня".into(), what: if kind == 0 { "хочет в друзья".into() } else { "clip.mp4 · 14 МБ".into() } }); }
+    /// Self-check of text editing: a scripted run of keys, and what the field holds after each step.
+    pub fn demo_edit(&mut self) -> Vec<String> {
+        let mut log = vec![];
+        self.set_open(true); self.go(Tab::Friends); self.focus = Focus::Code; self.code_in.clear(); self.ed = Ed::default();
+        let mut step = |a: &mut App, name: &str, keys: &[u16], chars: &str| {
+            a.inp.keys.extend_from_slice(keys); a.inp.chars.extend(chars.chars()); a.keyboard();
+            let (x, y) = a.ed_sel();
+            log.push(format!("{name}: [{}] caret {} sel {x}..{y}", a.code_in, a.ed.caret));
+        };
+        step(self, "type", &[], "Привет мир");
+        step(self, "ctrl+left, type", &[0x25 | 0x200], "добрый ");
+        step(self, "home, type", &[0x24], "Ну, ");
+        step(self, "right x2, delete", &[0x27, 0x27, 0x2E], "");
+        step(self, "end, backspace x2", &[0x23], "\u{8}\u{8}");
+        step(self, "ctrl+backspace", &[], "\u{7f}");
+        step(self, "ctrl+z", &[], "\u{1a}");
+        step(self, "shift+ctrl+left", &[0x25 | 0x300], "");
+        step(self, "type over selection", &[], "МИР");
+        step(self, "ctrl+a, type", &[], "\u{1}Ок");
+        self.code_in = "Привет добрый мир".into(); self.ed = Ed::default();
+        step(self, "fresh, shift+ctrl+left", &[0x25 | 0x300], "");
+        let s = self.code_in.clone();
+        let w7 = self.g.width("Привет ", F::Reg, 13.);
+        log.push(format!("hit at width('Привет ')={w7:.1}: {} (want 7)", ci(&s, self.g.hit_pos(&s, F::Reg, 13., 0., false, w7 + 1., 0.))));
+        log.push(format!("caret x at 7: {:.1}", self.g.pos_xy(&s, F::Reg, 13., 0., false, u16i(&s, 7)).0));
+        log
+    }
+    /// A chat open with Ваня, a few lines back and forth, a reply half typed.
+    pub fn demo_chat(&mut self) {
+        self.chat.clear();
+        for (m, t) in [(false, "Привет! Ты сегодня будешь?"), (true, "Да, часов в 7"), (false, "Отлично, захвати зарядку пожалуйста, моя сломалась 🙏"), (true, "Ок")] { self.chat_add("a", Line { mine: m, text: t.into(), ok: true }); }
+        if let Some(l) = self.chat.get_mut("a").and_then(|v| v.last_mut()) { l.ok = false; }
+        self.chat_add("b", Line { mine: false, text: "Позвони мне".into(), ok: true });
+        self.fr_msg = Some("a".into()); self.focus = Focus::Msg; self.msg_in = "Конечно, возьму обе".into(); self.ed = Ed::default(); self.ed_sync();
+        self.ed.caret = 9; self.ed.anchor = 17;
+    }
+    pub fn demo_tr_sel(&mut self) { self.ed_sync(); self.ed.anchor = 9; self.ed.caret = 33; }
     pub fn demo_naming(&mut self) { self.friends.clear(); self.naming = true; self.name_in = "Admin".into(); self.focus = Focus::Name; }
     /// Self-check: a made-up download, its picture included.
     pub fn demo_dl(&mut self, title: &str, p: f32, st: u8, px: Option<(u32, u32, Vec<u8>)>) {
@@ -981,21 +1179,34 @@ impl App {
         h.click
     }
     fn input(&mut self, n: &str, a: R, f: Focus, hint: &str, ic: Option<Icon>) {
-        let h = self.hit(id(n, 0), a);
+        let k = id(n, 0);
+        let h = self.hit(k, a);
         if h.over { self.cursor = 2; }
-        if h.click { self.focus = f; }
+        if (h.over && self.inp.press) || h.click { self.focus = f; }
         let on = self.focus == f;
+        if on { self.ed_sync(); }
         self.g.rrect(a, a.h / 2., white(0.09 + 0.04 * h.h + if on && f != Focus::Search { 0.05 } else { 0. }));
         let mut x = a.x + 14.;
         if let Some(i) = ic { self.g.icon(i, a.x + 18., a.cy(), 15., T2, 1.8, false); x += 18.; }
-        let s = match f { Focus::Search => self.search.clone(), Focus::Task => self.task_in.clone(), Focus::City => self.city_in.clone(), Focus::Note => self.note_in.clone(), Focus::Tr => self.tr_in.clone(), Focus::Name => self.name_in.clone(), Focus::Code => self.code_in.clone() };
+        let s = self.fstr(f).to_string();
         let w = a.right() - x - 12.;
+        let at = |g: &mut Gfx, c: usize| g.pos_xy(&s, F::Reg, 13., 0., false, u16i(&s, c)).0;
+        // the text slides so the caret is always in view
+        let cx = if on { at(&mut self.g, self.ed.caret) } else { 0. };
+        let dx = (cx - w + 2.).max(0.);
+        // a press puts the caret under the mouse, dragging selects, a double press takes the word
+        if on && h.over && self.inp.press { let p = ci(&s, self.g.hit_pos(&s, F::Reg, 13., 0., false, self.inp.m.0 - (x - dx), 0.)); self.ed_press(p); }
+        else if on && self.inp.down && self.active == k && !self.ed.word { let p = ci(&s, self.g.hit_pos(&s, F::Reg, 13., 0., false, self.inp.m.0 - (x - dx), 0.)); if p != self.ed.caret { self.ed.caret = p; self.busy = true; } }
         if s.is_empty() { self.g.text(hint, r(x, a.y, w, a.h), F::Reg, 13., T3, Al::L); }
         let tw = self.g.width(&s, F::Reg, 13.);
-        let dx = (tw - w + 2.).max(0.);
         self.g.clip(r(x - 1., a.y, w + 2., a.h));
+        if on && self.ed.caret != self.ed.anchor {
+            let (sa, sb) = self.ed_sel(); let (xa, xb) = (at(&mut self.g, sa), at(&mut self.g, sb));
+            self.g.rrect(r(x - dx + xa, a.cy() - 9., xb - xa, 18.), 3., rgb(0x64D2FF).a(0.38));
+        }
         if !s.is_empty() { self.g.text(&s, r(x - dx, a.y, tw + 20., a.h), F::Reg, 13., T1, Al::L); }
-        if on && (f != Focus::Search || !s.is_empty()) { self.g.rrect(r(x - dx + tw + 1., a.cy() - 8., 1.5, 16.), 0.7, white(0.9)); }
+        let cx = if on { at(&mut self.g, self.ed.caret) } else { 0. };
+        if on && (f != Focus::Search || !s.is_empty()) { self.g.rrect(r(x - dx + cx, a.cy() - 8., 1.5, 16.), 0.7, white(0.9)); }
         self.g.unclip();
     }
     fn art(&mut self, a: R, rad: f32) {
@@ -1120,11 +1331,13 @@ impl App {
             let note = matches!(self.toast_last, Toast::Note(_)) && self.toast_on();
             let tip = matches!(self.toast_last, Toast::Tip(_)) && self.toast_on();
             let upd = matches!(self.toast_last, Toast::Update(_)) && self.toast_on();
+            let reply = if let (Toast::Msg(id, ..), true) = (&self.toast_last, self.toast_on()) { Some(id.clone()) } else { None };
             if self.toast_last == Toast::TimerDone && self.toast_on() { self.toast = None; }
             // a finished download shows its file; the cross on a running one stops it
             if ask { self.ask_answer(yes); }
             else if !self.asks.is_empty() && !self.toast_on() { self.set_open(true); self.go(Tab::Friends); }
             else if let Some(p) = saved { self.acts.push(Act::Reveal(p)); self.toast = None; }
+            else if let Some(id) = reply { self.toast = None; self.set_open(true); self.go(Tab::Friends); self.chat_open(id); }
             else if cancel { let j = &self.jobs[0]; self.acts.push(if j.kind == crate::dl::Kind::NoBg { Act::BgCancel(j.id) } else { Act::DlCancel(j.id) }); }
             else if tip { self.tour_next(); } else { self.set_open(true); }
             if upd && self.open { self.toast = None; self.go(Tab::Set); }
@@ -1272,6 +1485,21 @@ impl App {
                     self.g.text(&who, r(tx + 6., rc.y, w + 4., rc.h), F::Semi, 13.5, T1, Al::L);
                     self.g.text(t, r(tx + 14. + w, rc.y, rc.right() - tx - w - 30., rc.h), F::Reg, 13., T2, Al::L);
                 }
+                Toast::Msg(_, who, text) => {
+                    self.poke_t = (self.poke_t - 0.025).max(0.); if self.poke_t > 0. { self.busy = true; }
+                    let j = (self.poke_t * 18.).sin() * self.poke_t;
+                    let c = rgb(0x64D2FF);
+                    self.g.circle(ix, cy, 14. + 3. * j.abs(), c.a(0.22));
+                    self.g.icon(icons::MESSAGE_CIRCLE, ix, cy - 3. * j, 16., c, 2., false);
+                    let w = self.g.width(&who, F::Semi, 13.5);
+                    if rc.h > 50. {
+                        self.g.text(&who, r(tx + 6., rc.y + 9., rc.right() - tx - 30., 18.), F::Semi, 13., T1, Al::L);
+                        self.g.text(&text, r(tx + 6., rc.y + 28., rc.right() - tx - 30., 24.), F::Reg, 13., T1, Al::L);
+                    } else {
+                        self.g.text(&who, r(tx + 6., rc.y, w + 4., rc.h), F::Semi, 13.5, T1, Al::L);
+                        self.g.text(&text, r(tx + 14. + w, rc.y, rc.right() - tx - w - 30., rc.h), F::Reg, 13., T1, Al::L);
+                    }
+                }
                 Toast::Saved(t, _) => {
                     self.g.circle(ix, cy, 12., rgb(0x34C759).a(0.2)); self.g.icon(icons::CHECK, ix, cy, 14., rgb(0x34C759), 2.4, false);
                     let w = self.g.width(self.saved_lbl, F::Semi, 13.5);
@@ -1357,17 +1585,36 @@ impl App {
         // the text itself, it can be edited or typed in
         let iw = ww - 2. * pad - 28.;
         let s = self.tr_in.clone();
-        let sh = if s.is_empty() { 18. } else { self.g.text_h(&s, F::Reg, 13.5, iw).clamp(18., 18. * 4. + 2.) };
+        self.ed.tr_iw = iw;
+        let full = if s.is_empty() { 18. } else { self.g.text_h(&s, F::Reg, 13.5, iw).max(18.) };
+        let sh = full.clamp(18., 18. * 4. + 2.);
         let sa = r(x0 + pad, hy + 44., ww - 2. * pad, sh + 24.);
-        let h = self.hit(id("trin", 0), sa); if h.over { self.cursor = 2; } if h.click { self.focus = Focus::Tr; }
+        let k = id("trin", 0);
+        let h = self.hit(k, sa); if h.over { self.cursor = 2; } if (h.over && self.inp.press) || h.click { self.focus = Focus::Tr; }
         let on = self.focus == Focus::Tr;
+        if on { self.ed_sync(); }
         self.g.rrect(sa, 16., white(0.075 + 0.03 * h.h + if on { 0.02 } else { 0. })); self.g.rline(sa, 16., white(0.06), 1.);
         let ta = r(sa.x + 14., sa.y + 12., iw, sh);
         if s.is_empty() {
             self.g.text("Вставь или напиши текст на французском или английском", ta, F::Reg, 13.5, T3, Al::L);
             if on && (self.t * 2.).fract() < 0.6 { self.g.rrect(r(ta.x, ta.cy() - 8., 1.5, 16.), 0.7, white(0.9)); }
             if on { self.busy = true; }
-        } else { self.g.clip(ta); self.g.text2(&s, r(ta.x, ta.y, ta.w, 4000.), F::Reg, 13.5, T2, Al::L, true); self.g.unclip(); }
+        } else {
+            // a long text scrolls so the caret's line stays in the box
+            let (_, cy, ch) = if on { self.g.pos_xy(&s, F::Reg, 13.5, iw, true, u16i(&s, self.ed.caret)) } else { (0., 0., 0.) };
+            let oy = if on { (cy + ch - sh).max(0.).min((full - sh).max(0.)) } else { 0. };
+            let under = |g: &mut Gfx, m: (f32, f32)| ci(&s, g.hit_pos(&s, F::Reg, 13.5, iw, true, m.0 - ta.x, m.1 - ta.y + oy));
+            if on && h.over && self.inp.press { let p = under(&mut self.g, self.inp.m); self.ed_press(p); }
+            else if on && self.inp.down && self.active == k && !self.ed.word { let p = under(&mut self.g, self.inp.m); if p != self.ed.caret { self.ed.caret = p; self.busy = true; } }
+            self.g.clip(ta);
+            if on && self.ed.caret != self.ed.anchor {
+                let (a, b) = self.ed_sel();
+                for q in self.g.range_rects(&s, F::Reg, 13.5, iw, true, u16i(&s, a), u16i(&s, b)) { self.g.rrect(r(ta.x + q.x, ta.y - oy + q.y, q.w, q.h), 3., rgb(0x64D2FF).a(0.38)); }
+            }
+            self.g.text2(&s, r(ta.x, ta.y - oy, ta.w, 4000.), F::Reg, 13.5, T2, Al::L, true);
+            if on { let (cx, cy, ch) = self.g.pos_xy(&s, F::Reg, 13.5, iw, true, u16i(&s, self.ed.caret)); self.g.rrect(r(ta.x + cx, ta.y - oy + cy + 1., 1.5, ch - 2.), 0.7, white(0.9)); }
+            self.g.unclip();
+        }
         // the translation
         let ty = sa.bottom() + 16.; let ow = ww - 2. * pad - 8.;
         let th = if busy || out.is_empty() { 26. } else { self.g.text_h(&out, F::Med, 17., ow).clamp(24., 300.) };
