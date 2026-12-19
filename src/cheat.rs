@@ -7,6 +7,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub type Groups = Vec<(String, Vec<(String, String)>)>;
 
+/// Capsule's own keys as they are set now.
+fn own() -> Vec<(String, String)> {
+    let names = ["Открыть остров", "Перевод", "Скачать видео", "Шпаргалка (держать)", "Голос (держать)"];
+    (0..5).filter(|&i| crate::keys::get(i) != 0).map(|i| (crate::keys::label(crate::keys::get(i)), names[i].to_string())).collect()
+}
 fn db() -> Vec<(Vec<String>, String, Groups)> {
     let mut out: Vec<(Vec<String>, String, Groups)> = vec![];
     for l in include_str!("cheat.txt").lines() {
@@ -20,6 +25,7 @@ fn db() -> Vec<(Vec<String>, String, Groups)> {
             if let Some(g) = out.last_mut().and_then(|a| a.2.last_mut()) { g.1.push((k.trim().to_string(), d.trim().to_string())); }
         }
     }
+    for a in out.iter_mut() { for g in a.2.iter_mut() { if g.0 == "Capsule" { g.1 = own(); } } }
     out
 }
 

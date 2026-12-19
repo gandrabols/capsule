@@ -4,4 +4,11 @@ fn main() {
     assert!(ok, "windres failed");
     println!("cargo:rustc-link-arg={o}/app.o");
     println!("cargo:rerun-if-changed=assets");
+    // whisper.cpp for voice typing (tools/build_whisper.sh); without it the build still works and says so at run time
+    for n in ["wcli-avx2.z", "wcli-base.z"] {
+        let src = format!("target/whisper/{n}");
+        let b = std::fs::read(&src).unwrap_or_default();
+        std::fs::write(format!("{o}/{n}"), b).unwrap();
+        println!("cargo:rerun-if-changed={src}");
+    }
 }

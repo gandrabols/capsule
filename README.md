@@ -66,6 +66,12 @@ The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [
 ### Shortcuts of any program — hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>
 Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> for a second and the capsule shows the keyboard shortcuts of the program in front: ready lists for Photoshop, Illustrator, browsers, Explorer, Telegram, Discord, Word, Excel, VS Code, Sublime Text and CapCut; for other programs, what their menus say, and Windows' own. Let go and it closes.
 
+### Voice typing — hold the right <kbd>Ctrl</kbd>
+Hold the right <kbd>Ctrl</kbd>, speak, let go: the words are typed wherever the cursor is — a chat, a browser, Word. Russian, French, English and the other languages Whisper knows are recognised on your computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp); the model (about 470 MB) is downloaded once, the first time.
+
+### Your own keys
+Every Capsule key can be changed in Settings: click it and press the new keys (<kbd>Esc</kbd> keeps the old ones, <kbd>Backspace</kbd> turns it off).
+
 ### Remove the background — drag a picture onto the capsule
 Drag one or more pictures (PNG, JPG, WebP, HEIC…) onto the capsule and drop them on **Remove background**. A PNG with a transparent background appears next to the original ("… без фона.png"). It all happens on your computer: the first time Capsule fetches the [ISNet](https://github.com/xuebinqin/DIS) model and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (about 185 MB, once), both checked against known fingerprints.
 
@@ -107,6 +113,8 @@ The glass density, auto-hiding, the layout hint, what is visible in screen recor
 | <kbd>Alt</kbd> + <kbd>T</kbd> | translate the selected text |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> twice | translate what you just copied |
 | <kbd>Alt</kbd> + <kbd>D</kbd> | download the selected video link (or the open video) |
+| hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> | shortcuts of the program in front |
+| hold right <kbd>Ctrl</kbd> | voice typing |
 | shake files while dragging | open the file box |
 | <kbd>Tab</kbd> | next tab · <kbd>Enter</kbd> open what you found · <kbd>Space</kbd> pause the music |
 | right click on the capsule | settings |
@@ -125,6 +133,7 @@ No accounts, no ads, no analytics. Capsule only goes online for:
 | Translation | `translate.googleapis.com`, `api.mymemory.translated.net` | only the text you ask to translate |
 | Updates | `api.github.com`, `github.com` | at start and twice a day |
 | Video downloads | the site of the link, `i.ytimg.com` for YouTube pictures; `github.com` for yt-dlp and FFmpeg | only when you download |
+| Voice typing | `huggingface.co`, once, for the speech model; what you say never leaves your computer | the first time only |
 | Background removal | `github.com`, once, for the model and ONNX Runtime; pictures never leave your computer | the first time only |
 
 Settings, notes and tasks stay in `%APPDATA%\Capsule` on your computer.

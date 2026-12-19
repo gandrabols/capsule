@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -33,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, dgrab: Option<(Instant, u8, u32, String, bool)>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -47,6 +47,8 @@ fn main() {
     if a.get(1).map(|s| s == "--dltest").unwrap_or(false) { dl::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
+    #[cfg(feature = "diag")]
+    if a.get(1).map(|s| s == "--typetest").unwrap_or(false) { std::thread::sleep(std::time::Duration::from_secs(2)); voice::type_text(&a[2]); return }
     // used by the uninstaller: nobody should be left with an empty desktop
     // 2.x put a dock in place of the Windows taskbar: give the taskbar back
     taskbar_back();
@@ -112,13 +114,14 @@ unsafe fn run() -> Result<()> {
     let upd_tx = upd::start(bus.clone());
     let dl_tx = dl::start(bus.clone());
     let bg_tx = bg::start(bus.clone());
-    UI = Some(Ui { upd_tx, dl_tx, bg_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    let voice_tx = voice::start(bus.clone());
+    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
-    let _ = RegisterHotKey(Some(hit), 1, MOD_ALT | MOD_NOREPEAT, 0x51);
-    // Alt+T: translate what is selected
-    let _ = RegisterHotKey(Some(hit), 2, MOD_ALT | MOD_NOREPEAT, 0x54);
+    // Capsule's keys (Alt + Q, Alt + T and the rest) live in the keyboard hook, as set in Settings
+    for (i, b) in u.app.cfg.keys.iter().enumerate() { keys::set(i, *b); }
+    #[cfg(feature = "diag")] if let Some(n) = std::env::var("CAP_CATCH").ok().and_then(|v| v.parse::<usize>().ok()) { u.app.catch_start(n); keys::catch(Some(n)); }
     let _ = AddClipboardFormatListener(hit);
     desk::watch(hit, WM_DESK);
     let dt: IDropTarget = desk::Drop { on: Box::new(on_drop) }.into();
@@ -352,6 +355,12 @@ impl Ui {
     fn step(&mut self) -> bool {
         while let Ok(e) = self.rx.try_recv() {
             if let Ev::Icon(p, Some(px)) = &e { if self.stash.shown { self.stash.icon(p, px); self.st_busy = true; } }
+            // the words go to the program that has the keyboard (never to the capsule itself)
+            if let Ev::VoiceDone(r) = &e {
+                self.voice_on = false;
+                #[cfg(feature = "diag")] diag(&format!("VOICE {r:?}"));
+                if let Ok(t) = r { if unsafe { GetForegroundWindow() } != self.hit { voice::type_text(t); } }
+            }
             if self.app.event(e) { self.dirty = true; }
         }
         if let Some(t) = self.stash.hide_at { if Instant::now() >= t { #[cfg(feature = "diag")] diag(&format!("hide_at over {} btn {}", self.stash.over, unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) })); self.stash.hide_at = None; if self.stash.items.is_empty() && (!self.stash.over || unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 }) { self.stash.hide(); self.st_busy = true; } } }
@@ -548,6 +557,7 @@ impl Ui {
                     Act::Capture => { self.affinity(); if self.app.cfg.visible { self.app.g.backdrop = None; } self.dirty = true; self.sync(); }
                     Act::Save => self.app.cfg.save(),
                     Act::Beep => { let _ = windows::Win32::Media::Audio::PlaySoundW(w!("Notification.Looping.Alarm2"), None, windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC); }
+                    Act::CatchKey(a) => keys::catch(a),
                     Act::Quit => { self.app.cfg.save(); PostQuitMessage(0); }
                 }
             }
@@ -601,7 +611,7 @@ impl Ui {
             let ms = t.elapsed().as_millis();
             match st {
                 0 => {
-                    let held = [VK_MENU.0, VK_LMENU.0, VK_RMENU.0, 0x54].iter().any(|k| GetAsyncKeyState(*k as i32) < 0);
+                    let held = keys::held(keys::TRANSLATE);
                     if !held || ms > 900 { for (k, up) in [(VK_CONTROL.0, false), (0x43, false), (0x43, true), (VK_CONTROL.0, true)] { key(k, up); } self.grab = Some((Instant::now(), 1, seq)); }
                 }
                 1 => if GetClipboardSequenceNumber() != seq { self.grab = Some((Instant::now(), 2, seq)); } else if ms > 450 { self.grab_done(String::new()); },
@@ -641,7 +651,7 @@ impl Ui {
             let set = |u: &mut Ui, st: u8| { u.dgrab = Some((Instant::now(), st, GetClipboardSequenceNumber(), prev.clone(), browser)); };
             match st {
                 // let go of Alt and D first, or the copy would be Ctrl + Alt + C
-                0 => { let held = [VK_MENU.0, VK_LMENU.0, VK_RMENU.0, 0x44].iter().any(|k| GetAsyncKeyState(*k as i32) < 0); if !held || ms > 900 { set(self, 1); self.dgrab.as_mut().unwrap().2 = seq; copy(); } }
+                0 => { let held = keys::held(keys::DOWNLOAD); if !held || ms > 900 { set(self, 1); self.dgrab.as_mut().unwrap().2 = seq; copy(); } }
                 1 => if GetClipboardSequenceNumber() != seq { set(self, 2); } else if ms > 350 { set(self, 3); },
                 2 => if ms > 40 { match clip_text(self.hit).as_deref().and_then(dl::find_link) { Some(u) => return self.dgrab_done(Some(u)), None => set(self, 3) } },
                 // nothing selected: a browser's address bar holds the page's link
@@ -659,6 +669,23 @@ impl Ui {
             let _ = KillTimer(Some(self.hit), 14);
         }
         if self.app.cheat.is_some() { self.app.set_open(false); self.acts(); self.dirty = true; }
+    }
+    /// Right Ctrl: held a moment on its own, Capsule listens; let go, it types what it heard; another key, nothing.
+    fn voice_key(&mut self, w: usize) {
+        unsafe {
+            if w == 1 { SetTimer(Some(self.hit), 15, 300, None); return }
+            let _ = KillTimer(Some(self.hit), 15);
+        }
+        if self.voice_on { let _ = self.voice_tx.send(if w == 0 { voice::Cmd::Stop } else { voice::Cmd::Cancel }); }
+    }
+    fn voice_go(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hit), 15);
+            if [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|v| GetAsyncKeyState(v.0 as i32) < 0) { return }
+        }
+        if self.voice_on { return }
+        self.voice_on = true;
+        let _ = self.voice_tx.send(voice::Cmd::Start);
     }
     fn cheat_show(&mut self) {
         unsafe {
@@ -741,9 +768,9 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         let local = |u: &Ui, p: (i32, i32)| ((p.0 + u.rect.0 - u.vx) as f32 / u.scale, (p.1 + u.rect.1) as f32 / u.scale);
         match m {
             WM_WAKE => {}
-            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), 14 => u.cheat_show(), _ => u.tick_modal() } }
-            keys::WM_DD => u.dgrab_start(),
-            keys::WM_CHEAT => u.cheat_key(w.0 == 1),
+            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), 14 => u.cheat_show(), 15 => u.voice_go(), _ => u.tick_modal() } }
+            keys::WM_HOLD if w.0 >> 4 == keys::CHEAT => u.cheat_key(w.0 & 15 == 1),
+            keys::WM_HOLD if w.0 >> 4 == keys::VOICE => u.voice_key(w.0 & 15),
             stash::WM_PROBE => u.probe_ok(),
             WM_MOUSEMOVE => {
                 if !u.track { u.track = true; let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; let _ = TrackMouseEvent(&mut t); u.app.mouse_in(true); }
@@ -769,8 +796,10 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let f = GetForegroundWindow();
                 if w.0 & 0xffff != 0 { u.focused = true; } else if u.app.open && !u.modal && !u.app.keep && real(f) && f != h { #[cfg(feature = "diag")] diag("CLOSE activate"); u.app.set_open(false); u.dirty = true; }
             }
-            WM_HOTKEY if w.0 == 2 => u.grab_start(),
-            WM_HOTKEY | WM_SHOWUP => { u.app.hidden = false; let o = m == WM_SHOWUP || !u.app.open; u.app.set_open(o); u.acts(); u.dirty = true; }
+            keys::WM_ACT if w.0 == keys::TRANSLATE => u.grab_start(),
+            keys::WM_ACT if w.0 == keys::DOWNLOAD => u.dgrab_start(),
+            keys::WM_CAUGHT => { u.app.key_caught(w.0 as u32); for (i, b) in u.app.cfg.keys.iter().enumerate() { keys::set(i, *b); } u.app.cfg.save(); u.dirty = true; }
+            keys::WM_ACT | WM_SHOWUP => { u.app.hidden = false; let o = m == WM_SHOWUP || !u.app.open; u.app.set_open(o); u.acts(); u.dirty = true; }
             stash::WM_SHAKE => u.shake(),
             stash::WM_BTNUP => { #[cfg(feature = "diag")] diag(&format!("btnup shown {} n {} over {}", u.stash.shown, u.stash.items.len(), u.stash.over)); if u.stash.shown && u.stash.items.is_empty() { u.stash.hide_at = Some(Instant::now() + std::time::Duration::from_millis(450)); } }
             WM_CLIPBOARDUPDATE => { if GetClipboardSequenceNumber() != u.own_clip || u.own_clip == 0 { u.clipboard(); } }

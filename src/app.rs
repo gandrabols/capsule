@@ -37,7 +37,7 @@ pub enum Focus { Search, Task, City, Note, Tr }
 pub enum Toast { Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -45,7 +45,7 @@ pub struct In { pub m: (f32, f32), pub inside: bool, pub down: bool, pub press: 
 
 struct Hit { over: bool, h: f32, p: f32, click: bool, held: bool }
 
-pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool }
+pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5] }
 impl Cfg {
     fn path() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME).join("config.json") }
     /// settings from earlier versions, when the program was called Fuckin Island or Ostrov
@@ -67,6 +67,7 @@ impl Cfg {
             dock: v["dock"].as_array().map(|a| a.iter().filter_map(|t| Some((t["n"].as_str()?.into(), t["p"].as_str()?.into()))).collect()),
             stash: v["stash"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
             stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true),
+            keys: { let mut k = crate::keys::DEFAULTS; if let Some(a) = v["keys"].as_array() { for (i, x) in a.iter().take(5).enumerate() { if let Some(x) = x.as_u64() { k[i] = x as u32; } } } k },
             notes: v["notes"].as_array().map(|a| a.iter().filter_map(|t| Some((t["d"].as_str()?.into(), t["t"].as_str()?.into()))).collect()).unwrap_or_default(),
         }
     }
@@ -75,7 +76,7 @@ impl Cfg {
             "tasks": self.tasks.iter().map(|t| serde_json::json!({"t": t.0, "d": t.1})).collect::<Vec<_>>(), "shelf": self.shelf, "uses": self.uses, "timer_s": self.timer_s, "hid_icons": self.hid_icons,
             "dock": self.dock.as_ref().map(|d| d.iter().map(|t| serde_json::json!({"n": t.0, "p": t.1})).collect::<Vec<_>>()),
             "notes": self.notes.iter().map(|t| serde_json::json!({"d": t.0, "t": t.1})).collect::<Vec<_>>(),
-            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake});
+            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys});
         let p = Self::path();
         let _ = std::fs::create_dir_all(p.parent().unwrap());
         let tmp = p.with_extension("tmp");
@@ -92,7 +93,7 @@ pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 5], pub dropping: bool, pub drop_pics: bool, saved_lbl: &'static str,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 5], pub dropping: bool, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
@@ -180,7 +181,7 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 5], dropping: false, drop_pics: false, saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 5], dropping: false, drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
@@ -199,6 +200,8 @@ impl App {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.thumb = Some((w, h, px)); j.bmp = None; }
                 true
             }
+            Ev::Voice(st) => { self.voice = Some(st); self.toast = None; self.busy = true; true }
+            Ev::VoiceDone(r) => { self.voice = None; if let Err(e) = r { if !e.is_empty() { self.toast(Toast::DlFail(e), 3.5); } } self.busy = true; true }
             Ev::DlPrep(p, s) => { self.prep = if p >= 1. { None } else { Some((p, s)) }; true }
             Ev::DlProg(id, p, st) => { if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.p = j.p.max(p); j.st = st; } !self.open }
             Ev::DlDone(id, r) => {
@@ -261,6 +264,7 @@ impl App {
     }
     pub fn set_open(&mut self, o: bool) {
         if o == self.open { return }
+        if self.catching.take().is_some() { self.acts.push(Act::CatchKey(None)); }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
         if o {
             self.toast = None; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.dl = None; self.cheat = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
@@ -307,6 +311,7 @@ impl App {
         if self.toast_on() {
             return match &self.toast_last { Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
+        if let Some(v) = self.voice { return (if v == 0 { 250. } else { 230. }, 40.) }
         if !self.jobs.is_empty() || self.prep.is_some() { return (380., 40.) }
         if self.peek && self.media_c() { return (376., 72.) }
         let hv = if self.inp.inside { (10., 4.) } else { (0., 0.) };
@@ -325,7 +330,7 @@ impl App {
     #[cfg(feature = "diag")] pub fn target_y(&self) -> f32 { self.y.t }
     pub fn animating(&self) -> bool { self.busy }
     /// Should be out of sight right now: a full-screen app is running, or nobody called for the island.
-    pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping && self.jobs.is_empty() && self.prep.is_none())) }
+    pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none())) }
     pub fn fully_hidden(&self) -> bool { self.tucked() && self.y.v < -self.h.v - 20. }
     pub fn next_wake(&self) -> u32 {
         let mut ms = if self.cfg.autohide && !self.open && !self.hidden { 40. } else { 250. };
@@ -444,6 +449,16 @@ impl App {
         self.busy = true;
     }
     fn tr_edited(&mut self) { self.busy = true; }
+    /// The new keys for the action being set (u32::MAX: cancelled). Another action with the same keys gives them up.
+    #[cfg(feature = "diag")] pub fn catch_start(&mut self, a: usize) { self.catching = Some(a); }
+    pub fn key_caught(&mut self, b: u32) {
+        let Some(a) = self.catching.take() else { return };
+        if b != u32::MAX {
+            for (i, x) in self.cfg.keys.iter_mut().enumerate() { if i != a && *x == b && b != 0 { *x = 0; } }
+            self.cfg.keys[a] = b;
+        }
+        self.busy = true;
+    }
     /// Ctrl + Alt held: the shortcuts of `name`, three columns, the tallest decides the height.
     pub fn cheat_open(&mut self, name: String, groups: crate::cheat::Groups) {
         self.set_open(true);
@@ -469,7 +484,7 @@ impl App {
         let (name, groups, h, mut scroll) = (c.name.clone(), c.groups.clone(), c.h, c.scroll);
         self.g.icon(icons::KEYBOARD, x0 + 30., y0 + 30., 18., rgb(0x64D2FF), 1.8, false);
         self.g.text(&name, r(x0 + 48., y0 + 16., 400., 28.), F::Semi, 16., T1, Al::L);
-        self.g.text("отпусти Ctrl + Alt, чтобы закрыть", r(x0 + ww - 320., y0 + 16., 300., 28.), F::Reg, 12., T2, Al::R);
+        self.g.text(&format!("отпусти {}, чтобы закрыть", crate::keys::label(crate::keys::get(crate::keys::CHEAT))), r(x0 + ww - 360., y0 + 16., 340., 28.), F::Reg, 12., T2, Al::R);
         let (cols, _) = Self::cheat_cols(&groups);
         let view = r(x0 + 14., y0 + 56., ww - 28., h - 64.);
         let full = cols.iter().map(|c| c.1).fold(0., f32::max);
@@ -582,6 +597,27 @@ impl App {
         if let Some(i) = go { self.dl_pick(i); }
     }
     /// A download in the closed island: its picture, title and a ring that fills.
+    /// Listening: a red microphone and the voice as bars; then a moment of "Распознаю…".
+    fn voicepill(&mut self, rc: R, st: u8) {
+        let cy = rc.cy(); let red = rgb(0xFF453A);
+        self.g.circle(rc.x + 22., cy, 13., red.a(if st == 0 { 0.22 + 0.10 * (self.t * 5.).sin().abs() } else { 0.12 }));
+        self.g.icon(icons::MIC, rc.x + 22., cy, 15., if st == 0 { red } else { T2 }, 2., false);
+        if st == 0 {
+            let lv = crate::voice::level();
+            self.voice_lv.remove(0); self.voice_lv.push(lv);
+            let (x0, n) = (rc.x + 46., self.voice_lv.len());
+            for (i, v) in self.voice_lv.clone().into_iter().enumerate() {
+                let h = 3. + v.sqrt() * 18.; let x = x0 + i as f32 * 4.6;
+                self.g.rrect(r(x, cy - h / 2., 2.6, h), 1.3, white(0.35 + 0.5 * (i as f32 / n as f32)));
+            }
+            self.g.text("говори", r(rc.right() - 70., rc.y, 56., rc.h), F::Med, 12.5, T2, Al::R);
+        } else {
+            self.g.text("Распознаю…", r(rc.x + 46., rc.y, rc.w - 90., rc.h), F::Med, 13., T1, Al::L);
+            let a = 0.45 + 0.4 * (self.t * 4.).sin().abs();
+            self.g.ring(rc.right() - 22., cy, 8., 2.4, 1., rgb(0x64D2FF).a(a), white(0.10));
+        }
+        self.busy = true;
+    }
     fn jobpill(&mut self, rc: R) {
         let cy = rc.cy(); let blue = rgb(0x64D2FF);
         let th = r(rc.x + 7., rc.y + 6., (rc.h - 12.) * 16. / 9., rc.h - 12.);
@@ -779,7 +815,7 @@ impl App {
         self.live = !self.open && ca > 0.5;
         if ca > 0. { self.compact(rc, ca); }
         if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rc, sm(0.35, 0.95, o)); }
-        if !((self.tr.is_some() || self.dl.is_some() || self.cheat.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() { self.shared_art(rc, o, ca); }
+        if !((self.tr.is_some() || self.dl.is_some() || self.cheat.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none() { self.shared_art(rc, o, ca); }
         self.g.unclip();
         if bt > 0.3 {
             self.g.op = sm(0.4, 0.9, bt) * ca;
@@ -827,7 +863,8 @@ impl App {
         else if self.open { a *= self.tt.v.clamp(0., 1.); q.x += (1. - self.tt.v) * 26. * self.dir; }
         if a < 0.01 { return }
         self.g.op = a;
-        self.art(q, mix(mix(s0 * 0.3, 14., pk), 18., e));
+        // in the pill (and its hover view) the cover is a round disc, matching the pill's ends
+        self.art(q, mix(mix(s0 * 0.5, 26., pk), 18., e));
         self.g.op = 1.;
     }
 
@@ -836,7 +873,10 @@ impl App {
         let base = a * (1. - sm(0., 0.5, ts)) * (1. - sm(0., 0.5, dr));
         let cy = rc.cy();
         let time = format!("{}:{:02}", self.now.h, self.now.mi);
-        if !self.jobs.is_empty() || self.prep.is_some() {
+        if let Some(v) = self.voice {
+            self.g.op = base;
+            self.voicepill(rc, v);
+        } else if !self.jobs.is_empty() || self.prep.is_some() {
             self.g.op = base;
             self.jobpill(rc);
         } else if self.media_c() {
@@ -1670,9 +1710,19 @@ impl App {
         self.g.text(&format!("{} %", (self.cfg.tint * 100.).round() as i32), r(g.right() - 76., g.y + 10., 60., 20.), F::Semi, 12.5, T2, Al::R);
         if let Some(v) = v { self.cfg.tint = v; } if up { self.acts.push(Act::Save); }
         let k = r(b.x + 384., b.y + 188., 340., 153.); self.tile(k);
-        for (i, (a, t)) in [("Alt + Q", "открыть или закрыть остров"), ("Alt + T", "перевести выделенное"), ("Alt + D", "скачать видео по ссылке"), ("Enter", "запустить найденное"), ("Пробел", "пауза в плеере")].into_iter().enumerate() {
-            let y = k.y + 11. + 27. * i as f32; let kr = r(k.x + 14., y, 72., 22.); self.g.rrect(kr, 8., white(0.12)); self.g.text(a, kr, F::Med, 11.5, T1, Al::C);
-            self.g.text(t, r(k.x + 96., y, if i >= 3 { 150. } else { 230. }, 22.), F::Reg, 12., T2, Al::L);
+        // Capsule's keys: a click on one, then the new keys (Esc — keep, Backspace — turn off)
+        let blue = rgb(0x64D2FF);
+        for i in 0..5 {
+            let y = k.y + 11. + 27. * i as f32; let kr = r(k.x + 12., y, 112., 22.);
+            let h = self.hit(id("hk", i), kr); let on = self.catching == Some(i);
+            let pulse = if on { 0.5 + 0.5 * (self.t * 5.).sin().abs() } else { 0. };
+            self.g.rrect(kr, 8., if on { blue.a(0.18 + 0.14 * pulse) } else { white(0.12 + 0.08 * h.h) });
+            if on { self.g.rline(kr, 8., blue.a(0.8), 1.2); self.busy = true; }
+            let t = if on { "нажми клавиши…".to_string() } else { crate::keys::label(self.cfg.keys[i]) };
+            self.g.text(&t, kr.inset(4.), F::Med, 11.5, if on { blue } else { T1 }, Al::C);
+            let name = if on { if crate::keys::is_hold(i) { "зажми и отпусти · Esc — отмена" } else { "Esc — отмена · ⌫ — выключить" } } else { crate::keys::NAMES[i] };
+            self.g.text(name, r(k.x + 132., y, if i >= 3 { 134. } else { 196. }, 22.), F::Reg, 12., if on { blue } else { T2 }, Al::L);
+            if h.click { let a = if on { None } else { Some(i) }; self.catching = a; self.acts.push(Act::CatchKey(a)); }
         }
         let a = r(k.right() - 74., k.bottom() - 42., 60., 28.); let h = self.hit(id("quit", 0), a);
         self.g.rrect(a, 14., rgb(0xFF453A).a(0.22 + 0.2 * h.h)); self.g.text("Выйти", a, F::Med, 12.5, rgb(0xFF8A80), Al::C); if h.click { self.acts.push(Act::Quit); }

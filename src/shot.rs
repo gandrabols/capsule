@@ -9,7 +9,7 @@ pub fn run(a: &[String]) {
     let log = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")) { let _ = writeln!(f, "{m}"); } };
     let mut g = match Gfx::new(None, w, h, s) { Ok(g) => g, Err(e) => { log(format!("gfx: {e:?}")); return } };
     if let Ok((bw, bh, px)) = std::fs::read(&a[1]).map_err(|_| windows::core::Error::empty()).and_then(|b| media::decode(&b, 4000)) { if let Err(e) = g.set_backdrop_pixels(bw, bh, &px) { log(format!("bg {e:?}")); } }
-    let cfg = Cfg { city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
+    let cfg = Cfg { keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
     let mut cfg = cfg; if a.get(3).map(|x| x == "mk").unwrap_or(false) { cfg.autohide = false; }
     let mut p = App::new(g, cfg, Links { media: None, audio: None, sys: None, desk: None });
     p.now = Now { y: 2026, mo: 12, d: 17, wd: 3, h: 22, mi: 9 };
@@ -107,6 +107,8 @@ pub fn run(a: &[String]) {
         p.set_open(false); let (n, g) = crate::cheat::demo("telegram.exe"); p.cheat_open(n, g); p.acts.clear(); save(&mut p, "cheat_tg");
         p.set_open(false); let (n, g) = crate::cheat::demo("*"); p.cheat_open(n, g); p.acts.clear(); save(&mut p, "cheat_win");
         p.set_open(false);
+        p.voice = Some(0); for _ in 0..30 { crate::voice::LEVEL.store(0.35f32.to_bits(), std::sync::atomic::Ordering::Relaxed); } save(&mut p, "voice_listen");
+        p.voice = Some(1); save(&mut p, "voice_busy"); p.voice = None;
         p.demo_drop(true, 2); save(&mut p, "drop_nobg");
         p.demo_drop(false, 1); save(&mut p, "drop_plain");
         p.dropping = false; p.drop_pics = false;
