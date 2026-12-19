@@ -1,0 +1,23 @@
+name: Mac
+
+# Builds Capsule for Mac (menu-bar app) on every change to it; the release workflow attaches it to releases.
+on:
+  push:
+    branches: [main]
+    paths: ['mac/**', 'src/lan.rs', '.github/workflows/mac.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Capsule.app
+        run: bash mac/bundle.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Capsule-Mac
+          path: mac/dist/Capsule-Mac.zip

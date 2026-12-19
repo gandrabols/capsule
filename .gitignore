@@ -2,3 +2,5 @@
 /dist
 *.exe
 __pycache__/
+mac/target/
+mac/dist/

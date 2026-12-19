@@ -1,0 +1,42 @@
+[package]
+name = "capsule-mac"
+version = "3.5.0"
+edition = "2021"
+description = "Capsule for Mac: files and a shared clipboard with your Capsule PCs on the same Wi-Fi"
+license = "MIT"
+
+[[bin]]
+name = "Capsule"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "io-util", "macros", "fs", "net"] }
+hyper = { version = "1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+sha2 = "0.11"
+socket2 = "0.6"
+netdev = "0.48"
+getrandom = "0.2"
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tao = "0.38"
+tray-icon = "0.28"
+rfd = "0.18"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray"] }
+objc2-app-kit = { version = "0.3", features = ["NSPasteboard"] }
+
+[features]
+# only the Windows build has self-checks
+diag = []
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

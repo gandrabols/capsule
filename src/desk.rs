@@ -281,7 +281,7 @@ pub fn watch_free(w: WPARAM, l: LPARAM) { unsafe { let mut e = 0i32; let h = SHC
 pub struct Drop { pub on: Box<dyn Fn(DropEv)> }
 pub enum DropEv { Enter(i32, i32), Over(i32, i32), Leave, Files(Vec<String>), Pictures(bool) }
 fn effect(e: *mut DROPEFFECT) { unsafe { let a = (*e).0; #[cfg(feature = "diag")] crate::diag(&format!("effect {a}")); *e = if a & 4 != 0 { DROPEFFECT_LINK } else { DROPEFFECT(a & 1) } } }
-fn files(d: &IDataObject) -> Vec<String> {
+pub fn files(d: &IDataObject) -> Vec<String> {
     unsafe {
         let f = FORMATETC { cfFormat: 15, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
         let Ok(mut m) = d.GetData(&f) else {

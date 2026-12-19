@@ -425,8 +425,9 @@ extern "system" fn ll(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let st = &mut *std::ptr::addr_of_mut!(SH);
             let post = |msg: u32, p: POINT| { let h = TARGET.load(Relaxed); if h != 0 { let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(p.x as u32 as usize), LPARAM(p.y as isize)); } };
             match w.0 as u32 {
-                WM_LBUTTONDOWN => { st.down = true; st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; st.at = m.pt; PRESS = m.pt; }
+                WM_LBUTTONDOWN => { SIDE_AT.store(true, Relaxed); st.down = true; st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; st.at = m.pt; PRESS = m.pt; }
                 WM_LBUTTONUP => { if st.down { post(WM_BTNUP, m.pt); } st.down = false; }
+                WM_MOUSEMOVE if st.down && near_side(m.pt.x) && SIDE_AT.swap(false, Relaxed) => { post(crate::side::WM_SIDE, POINT { x: 9, y: 0 }); }
                 WM_MOUSEMOVE if st.down && st.fired && REARM.swap(false, Relaxed) => { st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; }
                 WM_MOUSEMOVE if st.down && !st.fired => {
                     let dx = m.pt.x - st.last;
@@ -446,6 +447,17 @@ extern "system" fn ll(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
         }
         CallNextHookEx(None, code, w, l)
+    }
+}
+/// Near the left or right edge of the whole desktop: worth telling the window, at most every so often.
+static SIDE_AT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+fn near_side(x: i32) -> bool {
+    unsafe {
+        let (x0, w) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        let n = (80. * (TURN.load(Relaxed) as f32 / 34.)) as i32;
+        let near = x <= x0 + n || x >= x0 + w - 1 - n;
+        if !near { SIDE_AT.store(true, Relaxed); }
+        near
     }
 }
 /// Watches the mouse on its own thread, so a busy frame never makes Windows drop the hook.

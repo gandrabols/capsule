@@ -17,7 +17,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -43,10 +43,12 @@ pub enum Cmd {
     Text(String, String),
     /// a question we asked: yes or no
     Answer(String, bool),
+    /// something was copied here: share it with my Capsules (shared clipboard)
+    Clip(String),
 }
 
 #[derive(Debug, Clone)]
-pub struct Dev { pub key: String, pub alias: String, pub model: String, pub phone: bool, pub ok: bool, pub mine: bool, pub online: bool }
+pub struct Dev { pub key: String, pub alias: String, pub model: String, pub phone: bool, pub ok: bool, pub mine: bool, pub online: bool, pub capsule: bool }
 
 #[derive(Debug)]
 pub enum LEv {
@@ -55,6 +57,8 @@ pub enum LEv {
     Ask(String, String, String),
     /// text from one of my devices: who, the text
     Text(String, String),
+    /// the shared clipboard: copied on one of my devices, to put in the clipboard here quietly
+    Clip(String),
     Prog(u64, String, f32, bool),
     Got(u64, String),
     Sent(u64, String),
@@ -62,7 +66,7 @@ pub enum LEv {
     Fail(String),
 }
 
-struct Peer { alias: String, model: String, phone: bool, ip: IpAddr, port: u16, https: bool, ok: bool, seen: Instant }
+struct Peer { alias: String, model: String, phone: bool, ip: IpAddr, port: u16, https: bool, ok: bool, seen: Instant, capsule: bool }
 struct Sess { ip: IpAddr, who: String, files: HashMap<String, (String, String, u64, Option<String>, u64)> }
 struct State {
     alias: String, fp: String, port: u16,
@@ -70,35 +74,37 @@ struct State {
     peers: HashMap<String, Peer>,
     sess: HashMap<String, Sess>,
     asks: HashMap<String, tokio::sync::oneshot::Sender<bool>>,
+    /// the last shared-clipboard text, sent or received: never sent back
+    last_clip: String,
 }
 type St = Arc<Mutex<State>>;
 struct Ctx { st: St, bus: Bus, cert: CertificateDer<'static>, key: Vec<u8> }
 type C = Arc<Ctx>;
 
-fn rnd() -> u64 { let mut b = [0u8; 8]; let _ = getrandom(&mut b); u64::from_le_bytes(b) }
-fn getrandom(b: &mut [u8]) -> bool { unsafe { windows::Win32::Security::Cryptography::BCryptGenRandom(None, b, windows::Win32::Security::Cryptography::BCRYPT_USE_SYSTEM_PREFERRED_RNG).is_ok() } }
+fn rnd() -> u64 { let mut b = [0u8; 8]; let _ = getrandom::getrandom(&mut b); u64::from_le_bytes(b) }
 fn hexid() -> String { format!("{:016x}{:016x}", rnd(), rnd()) }
 fn fp_of(der: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(der).iter().map(|b| format!("{b:02X}")).collect() }
 /// Two copies on one machine (the self-check) each keep their own files.
 fn home_override() -> Option<PathBuf> { if cfg!(feature = "diag") { std::env::var("CAP_HOME").ok().filter(|s| !s.is_empty()).map(PathBuf::from) } else { None } }
-fn inbox() -> PathBuf { home_override().map(|h| h.join("Inbox")).unwrap_or_else(|| PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME).join("Inbox")) }
+/// Where received files go: Capsule's box on Windows (they land in the container), Downloads elsewhere.
+fn inbox() -> PathBuf {
+    if let Some(h) = home_override() { return h.join("Inbox") }
+    if cfg!(windows) { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME).join("Inbox") }
+    else { PathBuf::from(std::env::var("HOME").unwrap_or(".".into())).join("Downloads") }
+}
+/// Where the certificate is kept.
+fn conf_dir() -> PathBuf {
+    if let Some(h) = home_override() { return h }
+    if cfg!(windows) { PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME) }
+    else if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or(".".into())).join("Library/Application Support").join(crate::NAME) }
+    else { PathBuf::from(std::env::var("HOME").unwrap_or(".".into())).join(".config/capsule") }
+}
 
-// ---------- this PC's certificate, kept under Windows' protection (DPAPI) ----------
+// ---------- this computer's certificate: Windows keeps it under DPAPI, elsewhere a file only we can read ----------
 fn identity() -> (CertificateDer<'static>, Vec<u8>) {
-    use windows::Win32::Security::Cryptography::*;
-    let p = home_override().unwrap_or_else(|| PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME)).join("nearby.key");
+    let p = conf_dir().join("nearby.key");
     let split = |b: &[u8]| -> Option<(Vec<u8>, Vec<u8>)> { let n = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize; Some((b.get(4..4 + n)?.to_vec(), b.get(4 + n..)?.to_vec())) };
-    unsafe {
-        if let Ok(b) = std::fs::read(&p) {
-            let inb = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
-            let mut out = CRYPT_INTEGER_BLOB::default();
-            if CryptUnprotectData(&inb, None, None, None, None, 0, &mut out).is_ok() {
-                let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
-                let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
-                if let Some((c, k)) = split(&v) { return (CertificateDer::from(c), k) }
-            }
-        }
-    }
+    if let Some((c, k)) = std::fs::read(&p).ok().and_then(|b| unseal(&b)).and_then(|v| split(&v)) { return (CertificateDer::from(c), k) }
     let kp = rcgen::KeyPair::generate().expect("key");
     let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).expect("params");
     params.distinguished_name = rcgen::DistinguishedName::new();
@@ -106,16 +112,39 @@ fn identity() -> (CertificateDer<'static>, Vec<u8>) {
     let cert = params.self_signed(&kp).expect("cert");
     let (c, k) = (cert.der().to_vec(), kp.serialize_der());
     let mut blob = (c.len() as u32).to_le_bytes().to_vec(); blob.extend_from_slice(&c); blob.extend_from_slice(&k);
-    unsafe {
-        let inb = CRYPT_INTEGER_BLOB { cbData: blob.len() as u32, pbData: blob.as_mut_ptr() };
-        let mut out = CRYPT_INTEGER_BLOB::default();
-        if CryptProtectData(&inb, windows::core::w!("Capsule nearby"), None, None, None, 0, &mut out).is_ok() {
-            let _ = std::fs::create_dir_all(p.parent().unwrap());
-            let _ = std::fs::write(&p, std::slice::from_raw_parts(out.pbData, out.cbData as usize));
-            let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
-        }
-    }
+    if let Some(b) = seal(&blob) { let _ = std::fs::create_dir_all(p.parent().unwrap()); write_private(&p, &b); }
     (CertificateDer::from(c), k)
+}
+#[cfg(windows)]
+fn seal(v: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let mut v = v.to_vec();
+        let inb = CRYPT_INTEGER_BLOB { cbData: v.len() as u32, pbData: v.as_mut_ptr() };
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        CryptProtectData(&inb, windows::core::w!("Capsule nearby"), None, None, None, 0, &mut out).ok()?;
+        let r = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
+        Some(r)
+    }
+}
+#[cfg(windows)]
+fn unseal(b: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Security::Cryptography::*;
+    unsafe {
+        let inb = CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+        let mut out = CRYPT_INTEGER_BLOB::default();
+        CryptUnprotectData(&inb, None, None, None, None, 0, &mut out).ok()?;
+        let r = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as _)));
+        Some(r)
+    }
+}
+#[cfg(not(windows))] fn seal(v: &[u8]) -> Option<Vec<u8>> { Some(v.to_vec()) }
+#[cfg(not(windows))] fn unseal(b: &[u8]) -> Option<Vec<u8>> { Some(b.to_vec()) }
+fn write_private(p: &Path, b: &[u8]) {
+    #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(p) { use std::io::Write; let _ = f.write_all(b); } }
+    #[cfg(not(unix))] { let _ = std::fs::write(p, b); }
 }
 
 // ---------- TLS: any self-signed certificate is fine, its fingerprint is what counts ----------
@@ -147,7 +176,7 @@ pub fn start(bus: Bus, alias: String, mine: Vec<(String, String)>) -> std::sync:
         rt.block_on(async move {
             let (cert, key) = identity();
             let fp = fp_of(&cert);
-            let st: St = Arc::new(Mutex::new(State { alias, fp, port: PORT, mine: mine.into_iter().collect(), peers: HashMap::new(), sess: HashMap::new(), asks: HashMap::new() }));
+            let st: St = Arc::new(Mutex::new(State { alias, fp, port: PORT, mine: mine.into_iter().collect(), peers: HashMap::new(), sess: HashMap::new(), asks: HashMap::new(), last_clip: String::new() }));
             let c: C = Arc::new(Ctx { st, bus, cert, key });
             // HTTPS server: the usual port, or the next free one if LocalSend itself runs on this PC
             let mut listener = None;
@@ -184,14 +213,24 @@ async fn command(c: &C, udp: &tokio::net::UdpSocket, m: Cmd) {
         Cmd::Answer(id, yes) => { if let Some(t) = c.st.lock().unwrap().asks.remove(&id) { let _ = t.send(yes); } }
         Cmd::Send(k, files) => send_files(c, &k, files).await,
         Cmd::Text(k, t) => send_text(c, &k, t).await,
+        Cmd::Clip(t) => {
+            // only to my own Capsules that are here now, and never what just came from them
+            let to: Vec<String> = {
+                let mut s = c.st.lock().unwrap();
+                if t.is_empty() || t == s.last_clip || t.len() > 1 << 20 { return }
+                s.last_clip = t.clone();
+                s.peers.iter().filter(|(k, p)| p.capsule && p.ok && p.seen.elapsed() < AWAY && s.mine.contains_key(*k)).map(|(k, _)| k.clone()).collect()
+            };
+            for k in to { let (c, t) = (c.clone(), t.clone()); tokio::spawn(async move { clip_to(&c, &k, t).await }); }
+        }
     }
 }
 
 /// The list for the capsule: mine first, then whoever is here now.
 fn devs(c: &C) {
     let s = c.st.lock().unwrap();
-    let mut v: Vec<Dev> = s.peers.iter().map(|(k, p)| Dev { key: k.clone(), alias: p.alias.clone(), model: p.model.clone(), phone: p.phone, ok: p.ok, mine: s.mine.contains_key(k), online: p.seen.elapsed() < AWAY }).collect();
-    for (k, a) in &s.mine { if !s.peers.contains_key(k) { v.push(Dev { key: k.clone(), alias: a.clone(), model: String::new(), phone: false, ok: true, mine: true, online: false }); } }
+    let mut v: Vec<Dev> = s.peers.iter().map(|(k, p)| Dev { key: k.clone(), alias: p.alias.clone(), model: p.model.clone(), phone: p.phone, ok: p.ok, mine: s.mine.contains_key(k), online: p.seen.elapsed() < AWAY, capsule: p.capsule }).collect();
+    for (k, a) in &s.mine { if !s.peers.contains_key(k) { v.push(Dev { key: k.clone(), alias: a.clone(), model: String::new(), phone: false, ok: true, mine: true, online: false, capsule: false }); } }
     v.retain(|d| d.mine || d.online);
     v.sort_by(|a, b| (!a.mine, !a.online, a.alias.to_lowercase()).cmp(&(!b.mine, !b.online, b.alias.to_lowercase())));
     c.bus.send(Ev::Lan(LEv::Devs(v)));
@@ -199,7 +238,9 @@ fn devs(c: &C) {
 
 fn info(c: &C, announce: Option<bool>) -> Value {
     let s = c.st.lock().unwrap();
-    let mut v = json!({"alias": s.alias, "version": VERSION, "deviceModel": "Windows", "deviceType": "desktop", "fingerprint": s.fp, "port": s.port, "protocol": "https", "download": false});
+    let model = if cfg!(target_os = "macos") { "macOS" } else if cfg!(windows) { "Windows" } else { "Linux" };
+    // "capsule": LocalSend ignores it; other Capsules know they can share the clipboard with us
+    let mut v = json!({"alias": s.alias, "version": VERSION, "deviceModel": model, "deviceType": "desktop", "fingerprint": s.fp, "port": s.port, "protocol": "https", "download": false, "capsule": 1});
     if let Some(a) = announce { v["announce"] = json!(a); }
     v
 }
@@ -213,7 +254,8 @@ fn seen(c: &C, v: &Value, ip: IpAddr, ok: bool) -> Option<String> {
     let https = v["protocol"].as_str() != Some("http");
     let mut s = c.st.lock().unwrap();
     let was = s.peers.get(&k).map(|p| p.ok && p.ip == ip).unwrap_or(false);
-    let p = Peer { alias: alias.clone(), model: v["deviceModel"].as_str().unwrap_or("").chars().take(30).collect(), phone: v["deviceType"].as_str() == Some("mobile"), ip, port, https, ok: ok || was, seen: Instant::now() };
+    let cap = v["capsule"].as_u64().is_some() || s.peers.get(&k).map(|p| p.capsule).unwrap_or(false);
+    let p = Peer { alias: alias.clone(), model: v["deviceModel"].as_str().unwrap_or("").chars().take(30).collect(), phone: v["deviceType"].as_str() == Some("mobile"), ip, port, https, ok: ok || was, seen: Instant::now(), capsule: cap };
     if let Some(m) = s.mine.get_mut(&k) { if !alias.is_empty() { *m = alias; } }
     s.peers.insert(k.clone(), p);
     Some(k)
@@ -401,6 +443,15 @@ async fn send_text(c: &C, k: &str, t: String) {
     }
 }
 
+/// The shared clipboard to one of my Capsules: a message marked "clip", taken without a question or a toast.
+async fn clip_to(c: &C, k: &str, t: String) {
+    let id = hexid();
+    let mut me = info(c, None); me["clip"] = json!(true);
+    let f = json!({"id": id, "fileName": format!("{id}.txt"), "size": t.len(), "fileType": "text/plain", "preview": t});
+    let body = serde_json::to_vec(&json!({"info": me, "files": {id: f}})).unwrap_or_default();
+    if let Err(e) = call(c, k, Method::POST, "/api/localsend/v2/prepare-upload", Some(body), 10).await { crate::sys::netlog(&format!("nearby: clipboard to {k}: {e}")); }
+}
+
 // ---------- server ----------
 async fn serve(c: C, l: tokio::net::TcpListener) {
     let pv = provider();
@@ -478,6 +529,10 @@ async fn prepare(c: &C, rq: Request<Incoming>, ip: IpAddr, cfp: Option<String>) 
         if f["fileType"].as_str().map(|t| t.starts_with("text/") || t == "text").unwrap_or(false) {
             if let Some(t) = f["preview"].as_str() {
                 let t = t.to_string();
+                if mine && info["clip"].as_bool() == Some(true) {
+                    c.st.lock().unwrap().last_clip = t.clone();
+                    c.bus.send(Ev::Lan(LEv::Clip(t))); return reply(204, None)
+                }
                 if mine || ask(c, &who, ok, format!("присылает текст: «{}»", t.chars().take(60).collect::<String>())).await { c.bus.send(Ev::Lan(LEv::Text(who, t))); return reply(204, None) }
                 return reply(403, None)
             }
