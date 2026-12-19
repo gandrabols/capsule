@@ -63,6 +63,9 @@ Select a video link anywhere — YouTube, TikTok, Instagram, VK, X, Twitch, Redd
 
 The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) with the small [QuickJS](https://github.com/quickjs-ng/quickjs) engine YouTube now requires (about 100 MB, once) and keeps yt-dlp up to date. Download only what you have the right to.
 
+### Shortcuts of any program — hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>
+Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> for a second and the capsule shows the keyboard shortcuts of the program in front: ready lists for Photoshop, Illustrator, browsers, Explorer, Telegram, Discord, Word, Excel, VS Code, Sublime Text and CapCut; for other programs, what their menus say, and Windows' own. Let go and it closes.
+
 ### Remove the background — drag a picture onto the capsule
 Drag one or more pictures (PNG, JPG, WebP, HEIC…) onto the capsule and drop them on **Remove background**. A PNG with a transparent background appears next to the original ("… без фона.png"). It all happens on your computer: the first time Capsule fetches the [ISNet](https://github.com/xuebinqin/DIS) model and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (about 185 MB, once), both checked against known fingerprints.
 

@@ -60,6 +60,9 @@
 
 В первый раз Capsule скачает [yt-dlp](https://github.com/yt-dlp/yt-dlp) и [FFmpeg](https://ffmpeg.org) с маленьким движком [QuickJS](https://github.com/quickjs-ng/quickjs), без которого YouTube теперь не отдаёт видео (около 100 МБ, один раз) и сам будет обновлять yt-dlp. Скачивай только то, на что у тебя есть права.
 
+### Сочетания клавиш любой программы — держи <kbd>Ctrl</kbd> + <kbd>Alt</kbd>
+Зажми <kbd>Ctrl</kbd> + <kbd>Alt</kbd> на секунду — капсула покажет сочетания клавиш программы, которая сейчас открыта: готовые списки для Photoshop, Illustrator, браузеров, Проводника, Telegram, Discord, Word, Excel, VS Code, Sublime Text и CapCut; для остальных — то, что написано в их меню, и сочетания самой Windows. Отпустишь — закроется.
+
 ### Убрать фон — перетащи картинку на капсулу
 Перетащи одну или несколько картинок (PNG, JPG, WebP, HEIC…) на капсулу и отпусти на **«Убрать фон»**. Рядом с оригиналом появится PNG с прозрачным фоном («… без фона.png»). Всё происходит на твоём компьютере: в первый раз Capsule скачает модель [ISNet](https://github.com/xuebinqin/DIS) и [ONNX Runtime](https://github.com/microsoft/onnxruntime) (около 185 МБ, один раз) и проверит их по известным отпечаткам.
 

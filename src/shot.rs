@@ -103,6 +103,10 @@ pub fn run(a: &[String]) {
         p.jobs.clear();
         p.toast(Toast::Saved("Lofi Hip Hop — ночная смена (2 часа)".into(), String::new()), 100.); save(&mut p, "dl_saved");
         p.toast(Toast::DlFail("Не нашёл ссылку на видео".into()), 100.); save(&mut p, "dl_fail"); p.toast = None; save(&mut p, "dl_after");
+        p.set_open(false); let (n, g) = crate::cheat::demo("photoshop.exe"); p.cheat_open(n, g); p.acts.clear(); save(&mut p, "cheat_ps");
+        p.set_open(false); let (n, g) = crate::cheat::demo("telegram.exe"); p.cheat_open(n, g); p.acts.clear(); save(&mut p, "cheat_tg");
+        p.set_open(false); let (n, g) = crate::cheat::demo("*"); p.cheat_open(n, g); p.acts.clear(); save(&mut p, "cheat_win");
+        p.set_open(false);
         p.demo_drop(true, 2); save(&mut p, "drop_nobg");
         p.demo_drop(false, 1); save(&mut p, "drop_plain");
         p.dropping = false; p.drop_pics = false;

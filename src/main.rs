@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -652,6 +652,28 @@ impl Ui {
             }
         }
     }
+    /// Ctrl + Alt: held on their own, the shortcuts show after a second; let go, they close.
+    fn cheat_key(&mut self, on: bool) {
+        unsafe {
+            if on { SetTimer(Some(self.hit), 14, 1000, None); return }
+            let _ = KillTimer(Some(self.hit), 14);
+        }
+        if self.app.cheat.is_some() { self.app.set_open(false); self.acts(); self.dirty = true; }
+    }
+    fn cheat_show(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hit), 14);
+            // a click or a drag with Ctrl + Alt is something else
+            if [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|v| GetAsyncKeyState(v.0 as i32) < 0) { return }
+            let f = GetForegroundWindow();
+            let f = if f == self.hit || f.0.is_null() { self.prev } else { f };
+            let (name, groups) = cheat::for_window(f);
+            #[cfg(feature = "diag")] diag(&format!("CHEAT {name} {}", groups.len()));
+            self.app.hidden = false;
+            self.app.cheat_open(name, groups);
+        }
+        self.acts(); self.dirty = true;
+    }
     fn dgrab_done(&mut self, u: Option<String>) {
         #[cfg(feature = "diag")] diag(&format!("DGRAB {u:?}"));
         unsafe { let _ = KillTimer(Some(self.hit), 13); }
@@ -719,8 +741,9 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         let local = |u: &Ui, p: (i32, i32)| ((p.0 + u.rect.0 - u.vx) as f32 / u.scale, (p.1 + u.rect.1) as f32 / u.scale);
         match m {
             WM_WAKE => {}
-            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), _ => u.tick_modal() } }
+            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), 14 => u.cheat_show(), _ => u.tick_modal() } }
             keys::WM_DD => u.dgrab_start(),
+            keys::WM_CHEAT => u.cheat_key(w.0 == 1),
             stash::WM_PROBE => u.probe_ok(),
             WM_MOUSEMOVE => {
                 if !u.track { u.track = true; let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; let _ = TrackMouseEvent(&mut t); u.app.mouse_in(true); }

@@ -102,7 +102,7 @@ pub struct App {
     pub stats: Stats, pub weather: Weather, pub desk: Vec<Item>, pub apps: Vec<Item>, icons: HashMap<String, Option<ID2D1Bitmap1>>,
     pub now: Now, cal_off: i32, pub clips: Vec<String>,
     timer_end: Option<Instant>, timer_left: f32, timer_total: f32,
-    pub tr: Option<Tr>, tr_in: String, tr_id: u64,
+    pub tr: Option<Tr>, tr_in: String, tr_id: u64, pub cheat: Option<Cheat>,
     pub dl: Option<DlPick>, pub jobs: Vec<Job>, dl_seq: u64, prep: Option<(f32, String)>,
     pub upd: Option<(String, String, String)>, pub upd_st: u8, upd_p: f32, upd_err: String, upd_told: String, pub tour: Option<u8>,
     pub autostart: bool, pub icons_on: bool, pub dark: bool, results: Vec<Item>, pub back_dirty: bool,
@@ -158,6 +158,8 @@ const TIPS: [(Icon, &str, &str); 4] = [
     (icons::INBOX, "Брось папку на остров", "она останется на полке, под рукой"),
 ];
 /// The quick translation shown in the island.
+/// Shortcuts of the program in front, laid out in columns.
+pub struct Cheat { pub name: String, groups: crate::cheat::Groups, h: f32, scroll: f32 }
 pub struct Tr { pub src: String, pub out: String, pub from: String, pub to: String, pub busy: bool, pub err: String, pub h: f32 }
 fn lang_ru(c: &str) -> String {
     let n = match c { "ru" => "Русский", "fr" => "Французский", "en" => "Английский", "de" => "Немецкий", "es" => "Испанский", "it" => "Итальянский", "uk" => "Украинский", "pt" => "Португальский", "ar" => "Арабский", "tr" => "Турецкий", "pl" => "Польский", "nl" => "Нидерландский", "" => "Текст", _ => "" };
@@ -183,7 +185,7 @@ impl App {
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
             audio: Audio::default(), vol_drag: None, stats: Stats::default(), weather: Weather::default(), desk: vec![], apps: vec![], icons: HashMap::new(),
-            now: Now::default(), cal_off: 0, clips: vec![], timer_end: None, timer_left: m * 60., timer_total: m * 60., tr: None, tr_in: String::new(), tr_id: 0, dl: None, jobs: vec![], dl_seq: 0, prep: None, upd: None, upd_st: 0, upd_p: 0., upd_err: String::new(), upd_told: String::new(), tour: None,
+            now: Now::default(), cal_off: 0, clips: vec![], timer_end: None, timer_left: m * 60., timer_total: m * 60., tr: None, tr_in: String::new(), tr_id: 0, cheat: None, dl: None, jobs: vec![], dl_seq: 0, prep: None, upd: None, upd_st: 0, upd_p: 0., upd_err: String::new(), upd_told: String::new(), tour: None,
             autostart: false, icons_on: true, dark: true, results: vec![], back_dirty: true, cfg,
         }
     }
@@ -261,7 +263,7 @@ impl App {
         if o == self.open { return }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
         if o {
-            self.toast = None; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.dl = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
+            self.toast = None; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.dl = None; self.cheat = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
             self.icons_on = desk::icons_visible();
             if self.tab == Tab::Set { self.tab = Tab::Home; }
             self.tt.v = 1.; self.tt.t = 1.;
@@ -298,6 +300,7 @@ impl App {
         if self.open {
             if let Some(t) = &self.tr { return (640., t.h) }
             if self.dl.is_some() { return (540., 126.) }
+            if let Some(c) = &self.cheat { return (860., c.h) }
             return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), _ => (760., 372.) } };
         }
         if self.dropping { return (if self.drop_pics { 600. } else { 430. }, 104.) }
@@ -441,6 +444,64 @@ impl App {
         self.busy = true;
     }
     fn tr_edited(&mut self) { self.busy = true; }
+    /// Ctrl + Alt held: the shortcuts of `name`, three columns, the tallest decides the height.
+    pub fn cheat_open(&mut self, name: String, groups: crate::cheat::Groups) {
+        self.set_open(true);
+        let (cols, _) = Self::cheat_cols(&groups);
+        let h = (70. + cols.iter().map(|c| c.1).fold(0., f32::max) + 8.).clamp(160., 560.);
+        self.cheat = Some(Cheat { name, groups, h, scroll: 0. });
+        let (w, h) = self.target(); self.w.set(w, 0.34, 0.74); self.h.set(h, 0.40, 0.66);
+        self.busy = true;
+    }
+    /// Groups spread over three columns, each to the shortest so far: (group indexes, column height).
+    fn cheat_cols(g: &crate::cheat::Groups) -> ([(Vec<usize>, f32); 3], ()) {
+        let mut cols: [(Vec<usize>, f32); 3] = Default::default();
+        for (i, (_, rows)) in g.iter().enumerate() {
+            let h = 26. + rows.len() as f32 * 21. + 14.;
+            let c = (0..3).min_by(|&a, &b| cols[a].1.partial_cmp(&cols[b].1).unwrap()).unwrap();
+            cols[c].0.push(i); cols[c].1 += h;
+        }
+        (cols, ())
+    }
+    fn cheatv(&mut self, y0: f32) {
+        let ww = 860.; let x0 = WW / 2. - ww / 2.;
+        let Some(c) = self.cheat.as_ref() else { return };
+        let (name, groups, h, mut scroll) = (c.name.clone(), c.groups.clone(), c.h, c.scroll);
+        self.g.icon(icons::KEYBOARD, x0 + 30., y0 + 30., 18., rgb(0x64D2FF), 1.8, false);
+        self.g.text(&name, r(x0 + 48., y0 + 16., 400., 28.), F::Semi, 16., T1, Al::L);
+        self.g.text("отпусти Ctrl + Alt, чтобы закрыть", r(x0 + ww - 320., y0 + 16., 300., 28.), F::Reg, 12., T2, Al::R);
+        let (cols, _) = Self::cheat_cols(&groups);
+        let view = r(x0 + 14., y0 + 56., ww - 28., h - 64.);
+        let full = cols.iter().map(|c| c.1).fold(0., f32::max);
+        if self.inp.inside && self.inp.wheel != 0. { scroll = (scroll - self.inp.wheel * 60.).clamp(0., (full - view.h).max(0.)); if let Some(c) = self.cheat.as_mut() { c.scroll = scroll; } }
+        self.g.clip(view);
+        let cw = (view.w - 2. * 14.) / 3.;
+        for (ci, (idx, _)) in cols.iter().enumerate() {
+            let x = view.x + (cw + 14.) * ci as f32;
+            let mut y = view.y - scroll;
+            for &gi in idx {
+                let (title, rows) = &groups[gi];
+                let gh = 26. + rows.len() as f32 * 21. + 4.;
+                if y + gh > view.y - 10. && y < view.bottom() + 10. {
+                    let card = r(x, y, cw, gh);
+                    self.g.rrect(card, 14., white(0.05));
+                    self.g.text(title, r(x + 12., y + 4., cw - 24., 20.), F::Semi, 12., T2, Al::L);
+                    // keys in one column as wide as this group's widest
+                    let kw = rows.iter().map(|(k, _)| self.g.width(k, F::Med, 11.5)).fold(0., f32::max).min(cw * 0.5) + 14.;
+                    for (ri, (k, d)) in rows.iter().enumerate() {
+                        let ry = y + 26. + ri as f32 * 21.;
+                        let chip = r(x + 10., ry + 1., kw, 18.);
+                        self.g.rrect(chip, 6., white(0.10));
+                        self.g.text(k, chip, F::Med, 11.5, T1, Al::C);
+                        self.g.text(d, r(chip.right() + 8., ry, cw - kw - 26., 20.), F::Reg, 12., T1, Al::L);
+                    }
+                }
+                y += gh + 10.;
+            }
+        }
+        self.g.unclip();
+        if full > view.h { let f = view.h / full; let bh = (view.h * f).max(24.); let by = view.y + (view.h - bh) * (scroll / (full - view.h)); self.g.rrect(r(view.right() + 4., by, 3., bh), 1.5, white(0.25)); }
+    }
     /// Alt + D found a video link: ask what to make of it.
     pub fn dl_open(&mut self, url: &str) {
         self.set_open(true);
@@ -718,7 +779,7 @@ impl App {
         self.live = !self.open && ca > 0.5;
         if ca > 0. { self.compact(rc, ca); }
         if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rc, sm(0.35, 0.95, o)); }
-        if !((self.tr.is_some() || self.dl.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() { self.shared_art(rc, o, ca); }
+        if !((self.tr.is_some() || self.dl.is_some() || self.cheat.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() { self.shared_art(rc, o, ca); }
         self.g.unclip();
         if bt > 0.3 {
             self.g.op = sm(0.4, 0.9, bt) * ca;
@@ -911,6 +972,7 @@ impl App {
         self.g.op = a;
         if self.tr.is_some() { self.trv(top); self.g.xf(1., 0., 0., 0., 0.); self.g.op = 1.; return }
         if self.dl.is_some() { self.dlv(top); self.g.xf(1., 0., 0., 0., 0.); self.g.op = 1.; return }
+        if self.cheat.is_some() { self.cheatv(top); self.g.xf(1., 0., 0., 0., 0.); self.g.op = 1.; return }
         let x0 = WW / 2. - 380.; let y0 = top;
         self.header(x0, y0);
         let tt = self.tt.v.clamp(0., 1.);
