@@ -53,10 +53,10 @@
 
 <p align="center"><img src="docs/img/translate.png" alt="Быстрый перевод" width="80%"></p>
 
-### Скачивание с YouTube — <kbd>Alt</kbd> + <kbd>D</kbd>
-Выдели ссылку на YouTube где угодно — или просто будь на странице видео в браузере — и нажми <kbd>Alt</kbd> + <kbd>D</kbd>. Выбери **Видео** (1080p или 2K, если у ролика оно есть; если 1080p нет — самое высокое, что есть) или **Аудио** (MP3 320 kbps или WAV без потерь). Капсула покажет, сколько осталось, а когда файл готов — по клику откроет его в «Загрузках».
+### Скачивание видео — <kbd>Alt</kbd> + <kbd>D</kbd>
+Выдели ссылку на видео где угодно — YouTube, TikTok, Instagram, VK, X, Twitch, Reddit, Vimeo, SoundCloud и [другие сайты, которые знает yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) — или просто будь на странице видео в браузере — и нажми <kbd>Alt</kbd> + <kbd>D</kbd>. Выбери **Видео** (1080p или 2K, если у ролика оно есть; если 1080p нет — самое высокое, что есть) или **Аудио** (MP3 320 kbps или WAV без потерь). Если на сайте только звук (как на SoundCloud), капсула сразу предложит форматы аудио. Если сайт хочет, чтобы ты вошёл (Instagram — часто), войди один раз в Firefox: Capsule возьмёт вход оттуда. Капсула покажет, сколько осталось, а когда файл готов — по клику откроет его в «Загрузках».
 
-<p align="center"><img src="docs/img/download.png" alt="Скачивание с YouTube" width="90%"></p>
+<p align="center"><img src="docs/img/download.png" alt="Скачивание видео" width="90%"></p>
 
 В первый раз Capsule скачает [yt-dlp](https://github.com/yt-dlp/yt-dlp) и [FFmpeg](https://ffmpeg.org) с маленьким движком [QuickJS](https://github.com/quickjs-ng/quickjs), без которого YouTube теперь не отдаёт видео (около 100 МБ, один раз) и сам будет обновлять yt-dlp. Скачивай только то, на что у тебя есть права.
 
@@ -97,7 +97,7 @@
 | <kbd>Alt</kbd> + <kbd>Q</kbd> | открыть или закрыть остров |
 | <kbd>Alt</kbd> + <kbd>T</kbd> | перевести выделенный текст |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> дважды | перевести то, что только что скопировал |
-| <kbd>Alt</kbd> + <kbd>D</kbd> | скачать выделенную ссылку с YouTube (или открытое видео) |
+| <kbd>Alt</kbd> + <kbd>D</kbd> | скачать видео по выделенной ссылке (или открытое видео) |
 | потрясти файлы при перетаскивании | открыть контейнер |
 | <kbd>Tab</kbd> | следующая вкладка · <kbd>Enter</kbd> открыть найденное · <kbd>Пробел</kbd> пауза |
 | правый клик по капсуле | настройки |
@@ -115,7 +115,7 @@ Capsule ищет новую версию на GitHub вскоре после з�
 | Погода | `open-meteo.com` | если указан город |
 | Перевод | `translate.googleapis.com`, `api.mymemory.translated.net` | только текст, который ты переводишь |
 | Обновления | `api.github.com`, `github.com` | при запуске и дважды в день |
-| Скачивание с YouTube | `youtube.com`, `i.ytimg.com`; `github.com` за yt-dlp и FFmpeg | только когда скачиваешь |
+| Скачивание видео | сайт из ссылки, `i.ytimg.com` за обложками YouTube; `github.com` за yt-dlp и FFmpeg | только когда скачиваешь |
 
 Настройки, заметки и дела лежат у тебя на компьютере, в `%APPDATA%\Capsule`.
 

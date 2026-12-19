@@ -615,7 +615,7 @@ fn key(vk: u16, up: bool) {
     }
 }
 impl Ui {
-    /// Alt + D: the selected YouTube link; else, in a browser, the page's own; else the one already copied.
+    /// Alt + D: the selected video link; else, in a browser, the page's own; else the one already copied.
     fn dgrab_start(&mut self) {
         unsafe {
             let f = GetForegroundWindow();
@@ -648,7 +648,7 @@ impl Ui {
         #[cfg(feature = "diag")] diag(&format!("DGRAB {u:?}"));
         unsafe { let _ = KillTimer(Some(self.hit), 13); }
         self.dgrab = None; self.app.hidden = false;
-        match u { Some(u) => self.app.dl_open(&u), None => self.app.toast(Toast::DlFail("Не нашёл ссылку на YouTube".into()), 3.) }
+        match u { Some(u) => self.app.dl_open(&u), None => self.app.toast(Toast::DlFail("Не нашёл ссылку на видео".into()), 3.) }
         self.acts(); self.dirty = true;
     }
 }

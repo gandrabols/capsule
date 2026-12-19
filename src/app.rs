@@ -146,7 +146,7 @@ pub fn wicon(code: i32, day: bool) -> (Icon, Col, &'static str) {
         _ => (icons::CLOUD, gr, ""),
     }
 }
-/// A YouTube link waiting for a choice: video or audio, then quality or format.
+/// A video link waiting for a choice: video or audio, then quality or format.
 pub struct DlPick { pub id: u64, pub url: String, pub title: String, pub maxh: Option<u32>, pub err: String, pub step: u8, pub sel: usize, pub thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
 /// A download on its way.
 pub struct Job { pub id: u64, pub title: String, pub kind: crate::dl::Kind, pub p: f32, pub st: u8, thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
@@ -191,7 +191,7 @@ impl App {
     // ---------- events ----------
     pub fn event(&mut self, e: Ev) -> bool {
         match e {
-            Ev::DlInfo(id, r) => { if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { match r { Ok((t, h)) => { if !t.is_empty() { d.title = t; } d.maxh = Some(h); } Err(e) => d.err = e } } true }
+            Ev::DlInfo(id, r) => { if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { match r { Ok((t, h)) => { if !t.is_empty() { d.title = t; } d.maxh = Some(h); if h == 0 && d.step < 2 { d.step = 2; d.sel = 0; } } Err(e) => d.err = e } } true }
             Ev::DlThumb(id, w, h, px) => {
                 if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { d.thumb = Some((w, h, px.clone())); d.bmp = None; }
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.thumb = Some((w, h, px)); j.bmp = None; }
@@ -440,11 +440,11 @@ impl App {
         self.busy = true;
     }
     fn tr_edited(&mut self) { self.busy = true; }
-    /// Alt + D found a YouTube link: ask what to make of it.
+    /// Alt + D found a video link: ask what to make of it.
     pub fn dl_open(&mut self, url: &str) {
         self.set_open(true);
         self.dl_seq += 1; let id = self.dl_seq;
-        self.dl = Some(DlPick { id, url: url.into(), title: "Видео с YouTube".into(), maxh: None, err: String::new(), step: 0, sel: 0, thumb: None, bmp: None });
+        self.dl = Some(DlPick { id, url: url.into(), title: format!("Видео · {}", crate::dl::site(url)), maxh: None, err: String::new(), step: 0, sel: 0, thumb: None, bmp: None });
         self.acts.push(Act::DlInfo(id, url.into()));
         let (w, h) = self.target(); self.w.set(w, 0.34, 0.74); self.h.set(h, 0.40, 0.66);
         self.busy = true;
@@ -1581,7 +1581,7 @@ impl App {
         self.g.text(&format!("{} %", (self.cfg.tint * 100.).round() as i32), r(g.right() - 76., g.y + 10., 60., 20.), F::Semi, 12.5, T2, Al::R);
         if let Some(v) = v { self.cfg.tint = v; } if up { self.acts.push(Act::Save); }
         let k = r(b.x + 384., b.y + 188., 340., 153.); self.tile(k);
-        for (i, (a, t)) in [("Alt + Q", "открыть или закрыть остров"), ("Alt + T", "перевести выделенное"), ("Alt + D", "скачать с YouTube"), ("Enter", "запустить найденное"), ("Пробел", "пауза в плеере")].into_iter().enumerate() {
+        for (i, (a, t)) in [("Alt + Q", "открыть или закрыть остров"), ("Alt + T", "перевести выделенное"), ("Alt + D", "скачать видео по ссылке"), ("Enter", "запустить найденное"), ("Пробел", "пауза в плеере")].into_iter().enumerate() {
             let y = k.y + 11. + 27. * i as f32; let kr = r(k.x + 14., y, 72., 22.); self.g.rrect(kr, 8., white(0.12)); self.g.text(a, kr, F::Med, 11.5, T1, Al::C);
             self.g.text(t, r(k.x + 96., y, if i >= 3 { 150. } else { 230. }, 22.), F::Reg, 12., T2, Al::L);
         }

@@ -94,12 +94,15 @@ pub fn run(a: &[String]) {
         p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(2160), 1, th.clone()); save(&mut p, "dl_video");
         p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(720), 1, th.clone()); save(&mut p, "dl_video720");
         p.demo_pick("Lofi Hip Hop — ночная смена (2 часа)", Some(2160), 2, th.clone()); save(&mut p, "dl_audio");
+        p.set_open(false); p.dl_open("https://www.tiktok.com/@user/video/7300000000000000000"); p.acts.clear(); save(&mut p, "dl_tiktok");
+        p.demo_pick("Instagram просит войти — войди в Firefox", None, 0, None);
+        if let Some(d) = p.dl.as_mut() { d.err = "Instagram просит войти — войди в Firefox".into(); d.title = "Видео · Instagram".into(); } save(&mut p, "dl_insta");
         p.set_open(false);
         p.demo_dl("Lofi Hip Hop — ночная смена (2 часа)", 0.42, 1, th.clone()); save(&mut p, "dl_progress");
         p.demo_dl("Ещё один ролик", 0.1, 1, None); save(&mut p, "dl_two");
         p.jobs.clear();
         p.toast(Toast::Saved("Lofi Hip Hop — ночная смена (2 часа)".into(), String::new()), 100.); save(&mut p, "dl_saved");
-        p.toast(Toast::DlFail("YouTube просит войти — попробуй позже".into()), 100.); save(&mut p, "dl_fail"); p.toast = None; save(&mut p, "dl_after");
+        p.toast(Toast::DlFail("Не нашёл ссылку на видео".into()), 100.); save(&mut p, "dl_fail"); p.toast = None; save(&mut p, "dl_after");
         p.set_open(true); p.go(Tab::Set);
     }
     p.upd = Some(("2.9.0".into(), "https://x/Capsule-Setup.exe".into(), String::new())); p.upd_st = 3; save(&mut p, "settings_upd");

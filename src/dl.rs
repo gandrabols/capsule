@@ -1,4 +1,4 @@
-// YouTube downloads: yt-dlp does the work, FFmpeg joins and converts. Both are fetched once, on first use.
+// Video downloads from YouTube and other sites: yt-dlp does the work, FFmpeg joins and converts. Both are fetched once, on first use.
 use crate::bus::*;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -38,16 +38,36 @@ pub fn video_id(u: &str) -> Option<String> {
     for k in ["v=", "youtu.be/", "/shorts/", "/live/", "/embed/"] { if let Some(i) = u.find(k) { if let Some(x) = ok(&u[i + k.len()..]) { return Some(x) } } }
     None
 }
-/// The first YouTube link in a piece of text.
+/// Video sites people use most, with the names the capsule shows. yt-dlp knows many more.
+const SITES: &[(&str, &str)] = &[
+    ("youtube.com", "YouTube"), ("youtu.be", "YouTube"), ("tiktok.com", "TikTok"), ("instagram.com", "Instagram"),
+    ("vk.com", "VK"), ("vk.ru", "VK"), ("vkvideo.ru", "VK Видео"), ("x.com", "X"), ("twitter.com", "X"),
+    ("twitch.tv", "Twitch"), ("reddit.com", "Reddit"), ("redd.it", "Reddit"), ("facebook.com", "Facebook"), ("fb.watch", "Facebook"),
+    ("vimeo.com", "Vimeo"), ("dailymotion.com", "Dailymotion"), ("soundcloud.com", "SoundCloud"), ("rutube.ru", "Rutube"),
+    ("ok.ru", "Одноклассники"), ("bilibili.com", "Bilibili"), ("pinterest.com", "Pinterest"), ("pin.it", "Pinterest"),
+    ("threads.net", "Threads"), ("threads.com", "Threads"), ("bsky.app", "Bluesky"), ("kick.com", "Kick"), ("streamable.com", "Streamable"),
+];
+fn host(u: &str) -> String {
+    let h = u.split("://").nth(1).unwrap_or(u).split(['/', '?', '#']).next().unwrap_or("").to_lowercase();
+    h.trim_start_matches("www.").trim_start_matches("m.").to_string()
+}
+fn known(h: &str) -> Option<&'static str> { SITES.iter().find(|(d, _)| h == *d || h.ends_with(&format!(".{d}"))).map(|x| x.1) }
+/// Where a link leads, as the capsule names it: "TikTok", or the site's own address.
+pub fn site(u: &str) -> String { let h = host(u); known(&h).map(str::to_string).unwrap_or(h) }
+/// The link to download in a piece of text: one from a known video site first, else any web link (yt-dlp knows about 1800 sites).
 pub fn find_link(t: &str) -> Option<String> {
-    for w in t.split(|c: char| c.is_whitespace() || c == '"' || c == '<' || c == '>' || c == '\'' || c == '(' || c == ')') {
-        let l = w.to_lowercase();
-        if (l.contains("youtube.com/") || l.contains("youtu.be/")) && video_id(w).is_some() {
-            let w = w.trim_end_matches(|c: char| ".,;!?»".contains(c));
-            return Some(if w.starts_with("http") { w.to_string() } else { format!("https://{w}") })
-        }
-    }
-    None
+    let links: Vec<String> = t.split(|c: char| c.is_whitespace() || c == '"' || c == '<' || c == '>' || c == '\'' || c == '(' || c == ')')
+        .map(|w| w.trim_end_matches(|c: char| ".,;!?»".contains(c)))
+        .filter_map(|w| {
+            let l = w.to_lowercase();
+            if l.starts_with("http://") || l.starts_with("https://") { Some(w.to_string()) }
+            else if known(&host(&format!("https://{w}"))).is_some() && w.contains('/') { Some(format!("https://{w}")) }
+            else { None }
+        })
+        .filter(|w| host(w).contains('.'))
+        .collect();
+    let yt = |w: &String| { let h = host(w); h != "youtube.com" && h != "youtu.be" || video_id(w).is_some() };
+    links.iter().find(|w| known(&host(w)).is_some() && yt(w)).or_else(|| links.iter().find(|w| known(&host(w)).is_none())).cloned()
 }
 
 fn tools() -> PathBuf { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME).join("tools") }
@@ -130,7 +150,7 @@ fn ways() -> Vec<Vec<&'static str>> {
     w
 }
 fn order() -> Vec<usize> { let n = ways().len(); let f = WAY.load(Ordering::Relaxed).min(n - 1); std::iter::once(f).chain((0..n).filter(|&i| i != f)).collect() }
-fn bot(e: &str) -> bool { let l = e.to_lowercase(); l.contains("sign in") || l.contains("confirm you") || l.contains("not a bot") || l.contains("page needs to be reloaded") }
+fn bot(e: &str) -> bool { let l = e.to_lowercase(); l.contains("sign in") || l.contains("confirm you") || l.contains("not a bot") || l.contains("page needs to be reloaded") || l.contains("login required") || l.contains("log in") || l.contains("cookies") }
 /// What yt-dlp said, for when something goes wrong: %LOCALAPPDATA%\Capsule\dl.log
 fn log(what: &str, text: &str) {
     use std::io::Write;
@@ -147,22 +167,36 @@ fn info(bus: &Bus, id: u64, url: &str) {
     for w in order() {
         let out = Command::new(tools().join("yt-dlp.exe")).args(["-J", "--no-playlist", "--skip-download"]).args(js()).args(&ways()[w]).arg(url).creation_flags(NO_WINDOW).output();
         let bad = match &out { Ok(o) if !o.status.success() => { let e = String::from_utf8_lossy(&o.stderr).to_string(); log(&format!("info way {w} {url}"), &e); bot(&e) } _ => false };
-        r = info_of(out);
+        r = info_of(out, url);
         if r.is_ok() { WAY.store(w, Ordering::Relaxed); log(&format!("info way {w} ok"), ""); break }
         if !bad { break }
     }
+    if let Some(t) = THUMB.with(|c| c.borrow_mut().take()) {
+        let b = bus.clone();
+        std::thread::spawn(move || {
+            let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+            let rest = &t["https://".len()..]; let (h, p) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+            if let Some(bytes) = crate::sys::http(h, if p.is_empty() { "/" } else { p }) { if let Ok((w, h, px)) = crate::media::decode(&bytes, 180) { b.send(Ev::DlThumb(id, w, h, px)); } }
+        });
+    }
     bus.send(Ev::DlInfo(id, r));
 }
-fn info_of(out: std::io::Result<std::process::Output>) -> Result<(String, u32), String> {
+thread_local!(static THUMB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) });
+fn info_of(out: std::io::Result<std::process::Output>, url: &str) -> Result<(String, u32), String> {
     match out {
         Ok(o) if o.status.success() => match serde_json::from_slice::<serde_json::Value>(&o.stdout) {
             Ok(v) => {
-                let h = v["formats"].as_array().map(|f| f.iter().filter(|x| x["vcodec"].as_str().map(|c| c != "none").unwrap_or(false)).filter_map(|x| x["height"].as_u64()).max().unwrap_or(0)).unwrap_or(0);
+                let fs = v["formats"].as_array().cloned().unwrap_or_else(|| vec![v.clone()]);
+                let h = fs.iter().filter(|x| x["vcodec"].as_str().map(|c| c != "none").unwrap_or(false)).filter_map(|x| x["height"].as_u64()).max().unwrap_or(0);
+                // a picture is there but no site said how tall: 9999 offers both qualities; 0 means sound only (SoundCloud and such)
+                let h = if h == 0 && fs.iter().any(|x| x["vcodec"].as_str() != Some("none")) { 9999 } else { h };
+                // YouTube pictures come straight from its image server; for the rest yt-dlp knows the address
+                if video_id(url).is_none() { if let Some(t) = v["thumbnail"].as_str().filter(|t| t.starts_with("https://")) { THUMB.with(|c| *c.borrow_mut() = Some(t.to_string())); } }
                 Ok((v["title"].as_str().unwrap_or("").to_string(), h as u32))
             }
             Err(_) => Err("YouTube ответил непонятно".into()),
         },
-        Ok(o) => Err(friendly(&String::from_utf8_lossy(&o.stderr))),
+        Ok(o) => Err(friendly(&String::from_utf8_lossy(&o.stderr), url)),
         Err(_) => Err("Не запустился загрузчик".into()),
     }
 }
@@ -216,19 +250,21 @@ fn run_way(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: 
     if st && !path.is_empty() { return Ok(path) }
     log(&format!("{k:?} way {w} {url}"), &e);
     // nothing written yet and YouTube took us for a bot: worth asking another way
-    Err((friendly(&e), bot(&e) && last < 0.01))
+    Err((friendly(&e, url), bot(&e) && last < 0.01))
 }
 
 /// Lines of a pipe, never stopping at a byte that isn't UTF-8 (a stray Windows code page character used to end the reading).
 fn lossy_lines(r: impl std::io::Read) -> impl Iterator<Item = String> {
     BufReader::new(r).split(b'\n').map_while(Result::ok).map(|b| String::from_utf8_lossy(&b).trim_end_matches('\r').to_string())
 }
-fn friendly(e: &str) -> String {
-    let l = e.to_lowercase();
-    if l.contains("sign in") || l.contains("confirm you") { "YouTube принял за бота — попробуй позже".into() }
+fn friendly(e: &str, url: &str) -> String {
+    let l = e.to_lowercase(); let s = site(url);
+    if l.contains("unsupported url") || l.contains("no video formats") || l.contains("no video could be found") { "Здесь нет видео, которое можно скачать".into() }
+    else if l.contains("not a bot") || l.contains("confirm you") { format!("{s} принял за бота — попробуй позже") }
+    else if bot(e) { format!("{s} просит войти — войди в Firefox") }
     else if l.contains("private") { "Это закрытое видео".into() }
     else if l.contains("unavailable") || l.contains("not available") { "Видео недоступно".into() }
-    else if l.contains("unable to download") || l.contains("getaddrinfo") || l.contains("timed out") { "Нет связи с YouTube".into() }
+    else if l.contains("unable to download") || l.contains("getaddrinfo") || l.contains("timed out") { format!("Нет связи с {s}") }
     else { "Не получилось скачать".into() }
 }
 
