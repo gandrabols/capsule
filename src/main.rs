@@ -47,6 +47,7 @@ fn main() {
     if a.get(1).map(|s| s == "--dltest").unwrap_or(false) { dl::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--nettest").unwrap_or(false) { p2p::nettest(); return }
+    #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--p2pbot").unwrap_or(false) { p2p::bot(&a[2]); return }

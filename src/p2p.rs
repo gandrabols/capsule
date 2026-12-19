@@ -536,8 +536,6 @@ pub fn nettest() {
         }
     });
 }
-#[cfg(not(feature = "diag"))]
-pub fn nettest() {}
 
 pub fn bot(role: &str) {
     use std::io::Write;
