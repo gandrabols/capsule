@@ -61,6 +61,40 @@ pub fn run(a: &[String]) {
     let acc = media::accent(&art);
     p.event(Ev::Art(1, Some((256, 256, art, acc))));
     p.media = Media { on: true, playing: true, title: "Ночной поезд на юг".into(), artist: "Тихий Берег".into(), app: "Spotify".into(), pos: 83., dur: 214., at: Some(std::time::Instant::now()), can_seek: true, can_next: true, can_prev: true, sessions: 2, art_id: 1 };
+    if a.get(3).map(|x| x == "film").unwrap_or(false) {
+        // a short film of the capsule moving: frames cropped to the top of the screen
+        p.timer_end_clear();
+        let (cw, chh) = ((800. * s) as usize, (520. * s) as usize); let x0 = ((WW - 800.) / 2. * s) as usize;
+        let mut k = 0;
+        let mut shoot = |p: &mut App, secs: f32, k: &mut usize| {
+            let n = (secs * 30.) as usize;
+            for _ in 0..n {
+                let _ = p.frame(1. / 30.);
+                if let Ok(b) = p.g.readback() {
+                    let mut o = Vec::with_capacity(cw * chh * 4);
+                    for y in 0..chh { let r0 = (y * w as usize + x0) * 4; o.extend_from_slice(&b[r0..r0 + cw * 4]); }
+                    let _ = std::fs::write(format!("{dir}/f{:04}_{cw}x{chh}.bgra", *k), o);
+                }
+                *k += 1;
+            }
+        };
+        let cx = WW / 2.;
+        p.demo_media(false); p.demo_settle();
+        shoot(&mut p, 0.4, &mut k);
+        p.inp.inside = true; p.inp.m = (cx + 70., 20.); shoot(&mut p, 0.6, &mut k);
+        p.inp.m = (cx - 90., 20.); shoot(&mut p, 0.5, &mut k);
+        p.set_open(true); p.acts.clear(); shoot(&mut p, 1.1, &mut k);
+        p.inp.inside = false; p.set_open(false); p.acts.clear(); shoot(&mut p, 0.9, &mut k);
+        p.toast(Toast::DlFail("Не нашёл ссылку на видео".into()), 1.3); p.acts.clear(); shoot(&mut p, 1.6, &mut k);
+        p.toast(Toast::Saved("Ночной поезд на юг.mp3".into(), String::new()), 1.4); p.acts.clear(); shoot(&mut p, 1.7, &mut k);
+        p.toast(Toast::Poke("Ваня".into(), 1), 1.4); p.acts.clear(); shoot(&mut p, 1.7, &mut k);
+        p.dropping = true; p.drop_pics = true; p.inp.inside = true;
+        for i in 0..24 { p.inp.m = (cx - 260. + i as f32 * 14., 60. - (i as f32 * 0.25).sin() * 20.); shoot(&mut p, 1. / 30., &mut k); }
+        shoot(&mut p, 0.4, &mut k);
+        p.dropping = false; p.inp.inside = false; p.toast(Toast::Info(icons::INBOX, "На полке".into()), 1.2); p.acts.clear(); shoot(&mut p, 1.4, &mut k);
+        log(format!("film {k} frames"));
+        return
+    }
     p.demo_media(false); save(&mut p, "media_timer");
     p.demo_media(true); save(&mut p, "peek"); p.demo_media(false);
     p.toast(Toast::Volume, 100.); save(&mut p, "volume");

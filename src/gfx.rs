@@ -48,6 +48,7 @@ pub struct Glass {
     pub win: [f32; 4], pub r0: [f32; 4], pub r1: [f32; 4], pub tint: [f32; 4],
     pub accent: [f32; 4], pub p: [f32; 4], pub q: [f32; 4], pub quad: [f32; 4], pub dens: [f32; 4],
     pub bump: [[f32; 4]; 12], pub nb: [f32; 4],
+    pub mo: [f32; 4], pub mo2: [f32; 4], pub mo3: [f32; 4],
 }
 
 type LKey = (u64, F, u32, u32, u32, Al, bool);

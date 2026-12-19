@@ -10,6 +10,9 @@ cbuffer C : register(b0) {
   float4 dens;   // blur 0..1, dimming over bright content, body opacity, -
   float4 bump[12]; // dock: the glass swells up around big icons (cx, cy, half w, half h)
   float4 nb;     // number of bumps, how softly they melt in
+  float4 mo;     // motion: bottom bulge px (+ out, top pinches), side bulge px, ripple px, ripple phase
+  float4 mo2;    // a pull toward a point: strength px, x, y; a drop's radius px
+  float4 mo3;    // the drop: centre x, y px; how softly it melts in px; -
 };
 Texture2D T0 : register(t0);
 Texture2D T1 : register(t1);
@@ -41,6 +44,15 @@ float smin(float a,float b,float k){ float h=max(k-abs(a-b),0)/k; return min(a,b
 float rbox(float2 a,float4 b){ float rad=min(b.z,b.w)*.62; float2 d=abs(a-b.xy)-b.zw+rad; return length(max(d,0))+min(max(d.x,d.y),0)-rad; }
 float sd(float2 a){
   float d=box(a);
+  // the glass is a drop of liquid: moving, it bows ahead and pinches behind, and its edge ripples
+  float2 hs=max(r0.zw,1); float2 u=(a-r0.xy)/hs;
+  d-=mo.x*exp(-u.x*u.x*2.4)*clamp(u.y,-1,1);
+  d-=mo.y*exp(-u.y*u.y*2.0)*saturate(abs(u.x));
+  if(mo.z>0.01){ float an=atan2(u.y*hs.y,u.x*hs.x); d-=mo.z*(0.6*sin(an*5+mo.w*7)+0.4*sin(an*9-mo.w*11)); }
+  // pulled toward a point (a file held near, the pointer close by)
+  if(mo2.x>0.01){ float2 g=(a-mo2.yz)/(80*win.z); d-=mo2.x*exp(-dot(g,g)); }
+  // a second drop that pours out of the glass or is drawn back in
+  if(mo2.w>0.5){ float b=length(a-mo3.xy)-mo2.w; float k=max(mo3.z,0.01); float h=max(k-abs(d-b),0)/k; d=min(d,b)-h*h*k*.25; }
   // the dock rises in one smooth hill under the pointer (bump[0]: centre x, top y, height, width; bump[1]: x span, softness)
   if(nb.x>0.5){
     float4 e=bump[0]; float4 sp=bump[1];

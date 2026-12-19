@@ -26,6 +26,47 @@ impl Spring {
         if (self.v - self.t).abs() < eps && self.d.abs() < eps * 12. { self.v = self.t; self.d = 0.; false } else { true }
     }
 }
+/// The capsule's body language, on top of its size and place: a pose that springs back (squash, hop, sway),
+/// a shiver for errors, ripples on its surface, the inside lagging a little behind the glass.
+#[derive(Default)]
+pub struct Motion { sq: f32, sqv: f32, jy: f32, jyv: f32, jx: f32, jxv: f32, shake: f32, ripple: f32, lag: f32, lagv: f32, lean: f32, pulse: f32 }
+pub enum Emote { Crouch, Gulp, Hop, Shake, Pulse, Ripple(f32) }
+impl Motion {
+    pub fn emote(&mut self, e: Emote) {
+        match e {
+            // anticipation: down a little before going out
+            Emote::Crouch => { self.sq = -0.06; self.sqv = 0.; self.ripple = self.ripple.max(0.8); }
+            // something went in: taller for a moment, then wobbles back
+            Emote::Gulp => { self.sqv += 1.4; self.ripple = self.ripple.max(0.7); }
+            Emote::Hop => { self.jyv -= 260.; self.sqv += 0.9; }
+            Emote::Shake => { self.shake = 0.62; }
+            Emote::Pulse => { self.sqv -= 1.1; self.ripple = self.ripple.max(0.6); }
+            Emote::Ripple(a) => { self.ripple = self.ripple.max(a); }
+        }
+    }
+    /// Steps the pose; true while anything still moves.
+    fn step(&mut self, dt: f32, shell_vh: f32) -> bool {
+        let n = (dt / 0.004).ceil().max(1.) as i32; let h = dt / n as f32;
+        let (k, c) = ((std::f32::consts::TAU / 0.34).powi(2), 2. * 0.32 * std::f32::consts::TAU / 0.34);
+        let (k2, c2) = ((std::f32::consts::TAU / 0.42).powi(2), 2. * 0.45 * std::f32::consts::TAU / 0.42);
+        for _ in 0..n {
+            self.sqv += (-k * self.sq - c * self.sqv) * h; self.sq += self.sqv * h;
+            self.jyv += (-k * self.jy - c * self.jyv) * h; self.jy += self.jyv * h;
+            self.jxv += (-k * self.jx - c * self.jxv) * h; self.jx += self.jxv * h;
+            // the inside follows the glass on a softer spring: pushed by how fast the glass grows
+            self.lagv += (-k2 * self.lag - c2 * self.lagv - shell_vh * 2.2) * h; self.lag += self.lagv * h;
+        }
+        self.lag = self.lag.clamp(-7., 7.);
+        if self.shake > 0. { self.shake = (self.shake - dt).max(0.); }
+        self.ripple *= (-dt * 3.2).exp(); if self.ripple < 0.01 { self.ripple = 0.; }
+        if self.pulse > 0. { self.pulse -= dt; if self.pulse <= 0. { self.pulse = 1.1; self.emote(Emote::Pulse); } }
+        let still = self.sq.abs() + self.sqv.abs() * 0.05 + self.jy.abs() + self.jyv.abs() * 0.02 + self.jx.abs() + self.lag.abs() + self.lagv.abs() * 0.02 < 0.004;
+        if still { self.sq = 0.; self.sqv = 0.; self.jy = 0.; self.jyv = 0.; self.jx = 0.; self.jxv = 0.; self.lag = 0.; self.lagv = 0.; }
+        !still || self.shake > 0. || self.ripple > 0. || self.pulse > 0.
+    }
+    /// Sideways shiver of an error: a quick "no-no" that dies away.
+    fn shiver(&self) -> f32 { if self.shake <= 0. { 0. } else { let t = 0.62 - self.shake; 7.5 * (t * 44.).sin() * (-t * 6.5).exp() } }
+}
 fn sm(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0., 1.); t * t * (3. - 2. * t) }
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
@@ -92,7 +133,7 @@ pub struct Links { pub media: Option<Sender<media::Cmd>>, pub audio: Option<Send
 pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
-    w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring,
+    w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring, mo: Motion,
     pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
@@ -184,7 +225,7 @@ impl App {
         App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
-            pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.),
+            pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.), mo: Motion::default(),
             hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
@@ -205,7 +246,7 @@ impl App {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.thumb = Some((w, h, px)); j.bmp = None; }
                 true
             }
-            Ev::Voice(st) => { if st == 0 { self.sfx(crate::sfx::Sfx::Listen); } self.voice = Some(st); self.toast = None; self.busy = true; true }
+            Ev::Voice(st) => { if st == 0 { self.sfx(crate::sfx::Sfx::Listen); self.mo.emote(Emote::Gulp); } self.voice = Some(st); self.toast = None; self.busy = true; true }
             Ev::VoiceDone(r) => { if r.is_ok() { self.sfx(crate::sfx::Sfx::Stop); } self.voice = None; if let Err(e) = r { if !e.is_empty() { self.toast(Toast::DlFail(e), 3.5); } } self.busy = true; true }
             Ev::DlPrep(p, s) => { self.prep = if p >= 1. { None } else { Some((p, s)) }; true }
             Ev::DlProg(id, p, st) => { if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.p = j.p.max(p); j.st = st; } !self.open }
@@ -268,6 +309,7 @@ impl App {
             use crate::sfx::Sfx;
             let s = match &t { Toast::Saved(..) => Some(Sfx::Done), Toast::DlFail(_) => Some(Sfx::Error), Toast::Poke(..) => Some(Sfx::Poke), Toast::Update(_) => Some(Sfx::Ask), Toast::Info(ic, _) if *ic == icons::COPY => Some(Sfx::Tick), _ => None };
             if let Some(s) = s { self.sfx(s); }
+            match &t { Toast::Saved(..) => self.mo.emote(Emote::Gulp), Toast::DlFail(_) => self.mo.emote(Emote::Shake), Toast::Poke(..) => self.mo.emote(Emote::Hop), Toast::TimerDone => { self.mo.emote(Emote::Pulse); self.mo.pulse = 1.1; } _ => self.mo.emote(Emote::Ripple(0.5)) }
         }
         if let Some((Toast::TimerDone, u)) = &self.toast { if *u > Instant::now() && t != Toast::TimerDone { return } }
         self.toast_last = t.clone();
@@ -275,7 +317,7 @@ impl App {
         self.busy = true;
     }
     pub fn set_open(&mut self, o: bool) {
-        if o != self.open { self.sfx(if o { crate::sfx::Sfx::Open } else { crate::sfx::Sfx::Close }); }
+        if o != self.open { self.sfx(if o { crate::sfx::Sfx::Open } else { crate::sfx::Sfx::Close }); self.mo.emote(if o { Emote::Crouch } else { Emote::Ripple(0.9) }); }
         if o == self.open { return }
         if self.catching.take().is_some() { self.acts.push(Act::CatchKey(None)); }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
@@ -285,7 +327,8 @@ impl App {
             if self.tab == Tab::Set { self.tab = Tab::Home; }
             self.tt.v = 1.; self.tt.t = 1.;
             let (w, h) = self.target();
-            self.w.set(w, 0.34, 0.74); self.h.set(h, 0.40, 0.66); self.ot.set(1., 0.32, 1.);
+            // the glass spreads first, then pours down, with a little give at the end
+            self.w.set(w, 0.30, 0.72); self.h.set(h, 0.44, 0.60); self.ot.set(1., 0.32, 1.);
             self.acts.push(Act::Open);
         } else {
             self.ot.set(0., 0.22, 1.); self.reveal = false;
@@ -508,8 +551,8 @@ impl App {
             PEv::Me(n, set) => { self.me = n.clone(); if !set { self.naming = true; self.name_in = n; } }
             PEv::Friends(f) => { self.friends = f; if !self.friends.is_empty() { self.p2p_on = true; } }
             PEv::Code(c) => { self.fr_code = Some(c.clone()); self.acts.push(Act::Copy(c)); self.toast(Toast::Info(icons::COPY, "Код скопирован — отправь его другу".into()), 3.5); }
-            PEv::Request(k, who) => { self.sfx(crate::sfx::Sfx::Ask); self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
-            PEv::Offer(fid, who, file, size) => { self.sfx(crate::sfx::Sfx::Ask); self.asks.push(Ask { kind: 1, key: String::new(), fid, who, what: format!("{file} · {}", human(size)) }); self.toast = None; }
+            PEv::Request(k, who) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
+            PEv::Offer(fid, who, file, size) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.push(Ask { kind: 1, key: String::new(), fid, who, what: format!("{file} · {}", human(size)) }); self.toast = None; }
             PEv::Poke(who, k) => { self.poke_t = 1.; self.toast(Toast::Poke(who, k), 3.5); }
             PEv::Prog(fid, title, p, _in) => {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
@@ -853,6 +896,7 @@ impl App {
         self.jobs.push(Job { id: self.dl_seq, title: "IMG_2041.jpg".into(), kind: crate::dl::Kind::NoBg, p: 0.35, st: 1, thumb: px, bmp: None });
     }
     pub fn demo_saved(&mut self, lbl: &'static str) { self.saved_lbl = lbl; }
+    pub fn timer_end_clear(&mut self) { self.timer_end = None; }
     pub fn demo_friends(&mut self, code: bool) {
         self.me = "Хасан".into(); self.naming = false;
         self.friends = vec![("a".into(), "Ваня".into()), ("b".into(), "Мама".into()), ("c".into(), "Amélie".into())];
@@ -994,9 +1038,19 @@ impl App {
         if self.scroll.0 != self.scroll.1 { self.scroll.0 += (self.scroll.1 - self.scroll.0) * (1. - (-dt * 18.).exp()); if (self.scroll.0 - self.scroll.1).abs() < 0.3 { self.scroll.0 = self.scroll.1 } else { self.busy = true } }
 
         let rc0 = self.rect(); let s = self.g.s; let o = self.ot.v.clamp(0., 1.);
-        // falling it gets a little longer and thinner, landing a little wider: keeps the volume like a drop
-        let st = (self.y.d / 2600. + self.h.d / 9000.).clamp(-0.07, 0.10) * (1. - o * 0.6);
-        let rc = r(rc0.cx() - rc0.w * (1. - st * 0.6) / 2., rc0.y, rc0.w * (1. - st * 0.6), rc0.h * (1. + st));
+        // ---- motion: the glass keeps its volume like a drop, the inside follows on its own spring ----
+        if self.timer_end.is_none() && self.toast_last == Toast::TimerDone && !self.toast_on() { self.mo.pulse = 0.; }
+        if self.mo.step(dt, self.h.d) { self.busy = true; }
+        // stretched along the way it moves, thinner across; and the pose on top (crouch, gulp, hop)
+        let st = ((self.y.d + self.h.d) / 2600. - self.w.d / 5200.).clamp(-0.08, 0.10) * (1. - o * 0.5) + self.mo.sq;
+        let (sy, sx) = (1. + st, 1. / (1. + st).max(0.5));
+        let sx = 1. + (sx - 1.) * 0.7;
+        // a hovered pill leans a little toward the pointer; an error shivers it sideways
+        let lean_to = if self.inp.inside && !self.open { ((self.inp.m.0 - rc0.cx()) / (rc0.w / 2.).max(1.)).clamp(-1., 1.) * 4. } else { 0. };
+        self.mo.lean += (lean_to - self.mo.lean) * (1. - (-dt * 10.).exp()); if (self.mo.lean - lean_to).abs() > 0.05 { self.busy = true; }
+        let dx = self.mo.lean + self.mo.shiver() + self.mo.jx;
+        let hh = rc0.h * sy; let ww = rc0.w * sx;
+        let rc = r(rc0.cx() - ww / 2. + dx, rc0.y + self.mo.jy.min(0.) * 0.6 + (rc0.h - hh) * 0.15, ww, hh);
         let rad = (rc.h / 2.).min(mix(22., 38., o)).min(rc.w / 2.);
         let bt = self.bub.v; let br = 18. * bt.clamp(0., 1.2);
         let bx = mix(rc.right() - 20., rc.right() + 8. + 18., bt);
@@ -1018,7 +1072,23 @@ impl App {
             accent: [self.acc_v[0], self.acc_v[1], self.acc_v[2], acc],
             p: [mix(0.30, 1., o), mix(20., 34., o) * s, self.inp.m.0 * s, self.inp.m.1 * s],
             q: [light, 10. * s, 1., if has { 1. } else { 0. }],
-            quad: [((rc.x - m) * s).max(0.), 0., ((rc.right() + m + 44. * bt.max(0.)) * s).min(self.g.w as f32), ((rc.bottom() + m + 12.) * s).min(self.g.h as f32)],
+            mo: {
+                // bows ahead as it grows or falls, side bulges as it widens; the surface ripples with what happens
+                let vy = ((self.h.d + self.y.d * 0.6) * 0.0042).clamp(-7., 10.);
+                let vx = (self.w.d * 0.0028).clamp(-6., 8.);
+                let voice = if self.voice == Some(0) { crate::voice::level().sqrt() * 2.2 } else { 0. };
+                let music = if !self.open && self.media.on && self.media.playing { self.peak.powf(0.6) * 0.35 } else { 0. };
+                let rp = self.mo.ripple * 2.4 + voice + music;
+                [vy * s, vx * s, rp * s, self.t]
+            },
+            mo2: {
+                // a file held near pulls the glass toward it
+                let pull = if self.dropping && !self.open { 9. } else if self.inp.inside && !self.open { 1.6 } else { 0. };
+                let dr = self.drop_r(rc, o);
+                [pull * s, self.inp.m.0 * s, self.inp.m.1 * s, dr.2 * s]
+            },
+            mo3: { let dr = self.drop_r(rc, o); [dr.0 * s, dr.1 * s, 18. * s, 0.] },
+            quad: [((rc.x - m - 12.) * s).max(0.), 0., ((rc.right() + m + 12. + 44. * bt.max(0.)) * s).min(self.g.w as f32), ((rc.bottom() + m + 44.) * s).min(self.g.h as f32)],
             ..Default::default()
         };
         if self.back_dirty { self.back_dirty = false; if has { self.g.blur(); } }
@@ -1026,8 +1096,10 @@ impl App {
         self.g.clip(rc);
         let ca = 1. - sm(0., 0.35, o);
         self.live = !self.open && ca > 0.5;
-        if ca > 0. { self.compact(rc, ca); }
-        if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rc, sm(0.35, 0.95, o)); }
+        // the inside lags the glass by a few pixels and settles a beat later: there is weight in it
+        let rcc = r(rc.x, rc.y + self.mo.lag, rc.w, rc.h);
+        if ca > 0. { self.compact(rcc, ca); }
+        if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rcc, sm(0.35, 0.95, o)); }
         if !((self.tr.is_some() || self.dl.is_some() || self.cheat.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none() && self.asks.is_empty() { self.shared_art(rc, o, ca); }
         self.g.unclip();
         if bt > 0.3 {
@@ -1066,6 +1138,16 @@ impl App {
     }
 
     /// Cover art flies between its three places instead of popping.
+    /// The drop that leads the glass when it pours down open and trails it when it is drawn back up: (x, y, radius).
+    fn drop_r(&self, rc: R, o: f32) -> (f32, f32, f32) {
+        let v = self.h.d;
+        if v.abs() < 60. || self.dropping { return (0., 0., 0.) }
+        // a heavy drop that stays joined to the glass by a neck: never a separate dot
+        let rad = ((v.abs() - 60.) * 0.012).clamp(0., 22.);
+        if rad < 3. { return (0., 0., 0.) }
+        let y = if v > 0. { rc.bottom() - rad * 0.35 + (v * 0.006).min(rad * 0.75) } else { rc.bottom() - rad * 0.2 + (-v * 0.008).min(rad * 0.9) };
+        (rc.cx(), y, rad)
+    }
     fn shared_art(&mut self, rc: R, o: f32, _ca: f32) {
         if !self.media.on { return }
         let pk = self.pk.v.clamp(0., 1.);
