@@ -16,9 +16,9 @@ const QJS: &str = "https://github.com/quickjs-ng/quickjs/releases/latest/downloa
 const FFMPEG: &str = "https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { V1080, V1440, Mp3, Wav }
+pub enum Kind { V1080, V1440, Mp3, Wav, NoBg }
 impl Kind {
-    pub fn label(self) -> &'static str { match self { Kind::V1080 => "Видео", Kind::V1440 => "Видео 2K", Kind::Mp3 => "MP3", Kind::Wav => "WAV" } }
+    pub fn label(self) -> &'static str { match self { Kind::V1080 => "Видео", Kind::V1440 => "Видео 2K", Kind::Mp3 => "MP3", Kind::Wav => "WAV", Kind::NoBg => "Без фона" } }
     fn args(self) -> Vec<&'static str> {
         match self {
             // the highest up to 1080p (so less, when the video has no 1080p), H.264 when there is a choice: plays anywhere
@@ -26,6 +26,7 @@ impl Kind {
             Kind::V1440 => vec!["-f", "bv*[height<=1440]+ba/b[height<=1440]/bv*+ba/b", "-S", "res,vcodec:h264,acodec:m4a", "--merge-output-format", "mp4"],
             Kind::Mp3 => vec!["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "320K", "--embed-thumbnail", "--embed-metadata"],
             Kind::Wav => vec!["-f", "ba/b", "-x", "--audio-format", "wav"],
+            Kind::NoBg => vec![],
         }
     }
 }
@@ -71,7 +72,7 @@ pub fn find_link(t: &str) -> Option<String> {
 }
 
 fn tools() -> PathBuf { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME).join("tools") }
-fn downloads() -> PathBuf {
+pub fn downloads() -> PathBuf {
     unsafe {
         use windows::Win32::UI::Shell::*;
         SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok().and_then(|p| { let s = p.to_string().ok(); windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _)); s }).map(PathBuf::from)

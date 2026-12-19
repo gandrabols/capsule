@@ -133,3 +133,33 @@ pub fn get_file(url: &str, to: &std::path::Path, prog: &mut dyn FnMut(f32)) -> s
     let _ = std::fs::remove_file(to);
     std::fs::rename(&tmp, to).map_err(|e| e.to_string())
 }
+
+/// Just `len` bytes of `url`, from `from` on (HTTP range), redirects followed.
+pub fn get_range(url: &str, from: u64, len: u64) -> std::result::Result<Vec<u8>, String> {
+    let rest = url.strip_prefix("https://").ok_or("Странная ссылка")?;
+    let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).ok_or("Странная ссылка")?;
+    unsafe {
+        let s = WinHttpOpen(w!("Capsule"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
+        let (h, p) = (wide(host), wide(&path));
+        let c = if s.is_null() { s } else { let _ = WinHttpSetTimeouts(s, 10000, 10000, 20000, 60000); WinHttpConnect(s, PCWSTR(h.as_ptr()), 443, 0) };
+        let q = if c.is_null() { c } else { WinHttpOpenRequest(c, w!("GET"), PCWSTR(p.as_ptr()), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE) };
+        let hdr = wide(&format!("Range: bytes={}-{}\r\n", from, from + len - 1));
+        let mut out = Err("Не получилось скачать".to_string());
+        if !q.is_null() && WinHttpSendRequest(q, Some(&hdr[..hdr.len() - 1]), None, 0, 0, 0).is_ok() && WinHttpReceiveResponse(q, std::ptr::null_mut()).is_ok() {
+            let mut v = 0u32; let mut n = 4u32;
+            let code = if WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut v as *mut u32 as *mut _), &mut n, std::ptr::null_mut()).is_ok() { v } else { 0 };
+            let mut b = Vec::with_capacity(len as usize); let mut buf = vec![0u8; 256 * 1024];
+            // a server that ignores ranges sends everything: then read up to the end of the part we need
+            let want = if code == 206 { len } else { from + len };
+            loop {
+                let mut k = 0;
+                if WinHttpReadData(q, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut k).is_err() || k == 0 { break }
+                b.extend_from_slice(&buf[..k as usize]);
+                if b.len() as u64 >= want { break }
+            }
+            if code == 206 { out = Ok(b) } else if code == 200 && b.len() as u64 > from { out = Ok(b[from as usize..].to_vec()) }
+        }
+        for x in [q, c, s] { if !x.is_null() { let _ = WinHttpCloseHandle(x); } }
+        out
+    }
+}

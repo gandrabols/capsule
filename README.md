@@ -63,6 +63,9 @@ Select a video link anywhere — YouTube, TikTok, Instagram, VK, X, Twitch, Redd
 
 The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) with the small [QuickJS](https://github.com/quickjs-ng/quickjs) engine YouTube now requires (about 100 MB, once) and keeps yt-dlp up to date. Download only what you have the right to.
 
+### Remove the background — drag a picture onto the capsule
+Drag one or more pictures (PNG, JPG, WebP, HEIC…) onto the capsule and drop them on **Remove background**. A PNG with a transparent background appears next to the original ("… без фона.png"). It all happens on your computer: the first time Capsule fetches the [ISNet](https://github.com/xuebinqin/DIS) model and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (about 185 MB, once), both checked against known fingerprints.
+
 ### A box for files
 Grab some files, give the mouse a quick shake — a glass box appears right under the pointer. Drop the files in and take them out later wherever you need them, like cut and paste you can see.
 
@@ -119,6 +122,7 @@ No accounts, no ads, no analytics. Capsule only goes online for:
 | Translation | `translate.googleapis.com`, `api.mymemory.translated.net` | only the text you ask to translate |
 | Updates | `api.github.com`, `github.com` | at start and twice a day |
 | Video downloads | the site of the link, `i.ytimg.com` for YouTube pictures; `github.com` for yt-dlp and FFmpeg | only when you download |
+| Background removal | `github.com`, once, for the model and ONNX Runtime; pictures never leave your computer | the first time only |
 
 Settings, notes and tasks stay in `%APPDATA%\Capsule` on your computer.
 

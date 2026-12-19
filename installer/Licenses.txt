@@ -237,3 +237,5 @@ miniz_oxide (MIT OR Zlib OR Apache-2.0) — Copyright (c) Frommi, oyvindln and c
 yt-dlp (The Unlicense) — https://github.com/yt-dlp/yt-dlp
 FFmpeg (GPL; build from https://github.com/yt-dlp/FFmpeg-Builds) — https://ffmpeg.org
 QuickJS-ng (MIT) — https://github.com/quickjs-ng/quickjs
+ONNX Runtime (MIT) — https://github.com/microsoft/onnxruntime
+ISNet / DIS model "isnet-general-use" (Apache-2.0) — https://github.com/xuebinqin/DIS, ONNX build from https://github.com/danielgatis/rembg

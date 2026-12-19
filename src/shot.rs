@@ -103,6 +103,11 @@ pub fn run(a: &[String]) {
         p.jobs.clear();
         p.toast(Toast::Saved("Lofi Hip Hop — ночная смена (2 часа)".into(), String::new()), 100.); save(&mut p, "dl_saved");
         p.toast(Toast::DlFail("Не нашёл ссылку на видео".into()), 100.); save(&mut p, "dl_fail"); p.toast = None; save(&mut p, "dl_after");
+        p.demo_drop(true, 2); save(&mut p, "drop_nobg");
+        p.demo_drop(false, 1); save(&mut p, "drop_plain");
+        p.dropping = false; p.drop_pics = false;
+        p.demo_nobg(th.clone()); save(&mut p, "nobg_progress"); p.jobs.clear();
+        p.demo_saved("Готово"); p.toast(Toast::Saved("IMG_2041 без фона.png".into(), String::new()), 100.); save(&mut p, "nobg_done"); p.toast = None; p.demo_saved("Скачано");
         p.set_open(true); p.go(Tab::Set);
     }
     p.upd = Some(("2.9.0".into(), "https://x/Capsule-Setup.exe".into(), String::new())); p.upd_st = 3; save(&mut p, "settings_upd");

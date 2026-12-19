@@ -37,7 +37,7 @@ pub enum Focus { Search, Task, City, Note, Tr }
 pub enum Toast { Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -92,7 +92,7 @@ pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 5], pub dropping: bool,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 5], pub dropping: bool, pub drop_pics: bool, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
@@ -178,7 +178,7 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 5], dropping: false, hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 5], dropping: false, drop_pics: false, saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
@@ -200,7 +200,8 @@ impl App {
             Ev::DlPrep(p, s) => { self.prep = if p >= 1. { None } else { Some((p, s)) }; true }
             Ev::DlProg(id, p, st) => { if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.p = j.p.max(p); j.st = st; } !self.open }
             Ev::DlDone(id, r) => {
-                let t = self.jobs.iter().position(|j| j.id == id).map(|i| self.jobs.remove(i).title).unwrap_or_default();
+                let (t, k) = self.jobs.iter().position(|j| j.id == id).map(|i| { let j = self.jobs.remove(i); (j.title, j.kind) }).unwrap_or((String::new(), crate::dl::Kind::V1080));
+                self.saved_lbl = if k == crate::dl::Kind::NoBg { "Готово" } else { "Скачано" };
                 if self.jobs.is_empty() { self.prep = None; }
                 match r { Ok(p) => self.toast(Toast::Saved(t, p), 6.), Err(e) => if e != "Отменено" { self.toast(Toast::DlFail(e), 5.) } }
                 true
@@ -299,7 +300,7 @@ impl App {
             if self.dl.is_some() { return (540., 126.) }
             return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), _ => (760., 372.) } };
         }
-        if self.dropping { return (430., 104.) }
+        if self.dropping { return (if self.drop_pics { 600. } else { 430. }, 104.) }
         if self.toast_on() {
             return match &self.toast_last { Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
@@ -321,7 +322,7 @@ impl App {
     #[cfg(feature = "diag")] pub fn target_y(&self) -> f32 { self.y.t }
     pub fn animating(&self) -> bool { self.busy }
     /// Should be out of sight right now: a full-screen app is running, or nobody called for the island.
-    pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping)) }
+    pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping && self.jobs.is_empty() && self.prep.is_none())) }
     pub fn fully_hidden(&self) -> bool { self.tucked() && self.y.v < -self.h.v - 20. }
     pub fn next_wake(&self) -> u32 {
         let mut ms = if self.cfg.autohide && !self.open && !self.hidden { 40. } else { 250. };
@@ -538,6 +539,17 @@ impl App {
         else if st == 2 { let a = 0.45 + 0.4 * (self.t * 4.).sin().abs(); self.g.ring(rx, cy, 9., 2.6, 1., blue.a(a), white(0.14)); self.busy = true; }
         else { let v = self.ease(id("dlp", 0), p, 6.); self.g.ring(rx, cy, 9., 2.6, v.max(0.02), blue, white(0.14)); }
     }
+    /// Self-check: pictures held over the closed capsule, the pointer over one zone.
+    pub fn demo_drop(&mut self, pics: bool, zone: usize) {
+        self.dropping = true; self.drop_pics = pics;
+        let (w, h) = self.target();
+        self.inp.m = (WW / 2. - w / 2. + w * (zone as f32 + 0.5) / if pics { 3. } else { 2. }, h / 2.);
+    }
+    pub fn demo_nobg(&mut self, px: Option<(u32, u32, Vec<u8>)>) {
+        self.dl_seq += 1;
+        self.jobs.push(Job { id: self.dl_seq, title: "IMG_2041.jpg".into(), kind: crate::dl::Kind::NoBg, p: 0.35, st: 1, thumb: px, bmp: None });
+    }
+    pub fn demo_saved(&mut self, lbl: &'static str) { self.saved_lbl = lbl; }
     /// Self-check: a made-up download, its picture included.
     pub fn demo_dl(&mut self, title: &str, p: f32, st: u8, px: Option<(u32, u32, Vec<u8>)>) {
         self.dl_seq += 1;
@@ -729,7 +741,7 @@ impl App {
             if self.toast_last == Toast::TimerDone && self.toast_on() { self.toast = None; }
             // a finished download shows its file; the cross on a running one stops it
             if let Some(p) = saved { self.acts.push(Act::Reveal(p)); self.toast = None; }
-            else if cancel { let id = self.jobs[0].id; self.acts.push(Act::DlCancel(id)); }
+            else if cancel { let j = &self.jobs[0]; self.acts.push(if j.kind == crate::dl::Kind::NoBg { Act::BgCancel(j.id) } else { Act::DlCancel(j.id) }); }
             else if tip { self.tour_next(); } else { self.set_open(true); }
             if upd && self.open { self.toast = None; self.go(Tab::Set); }
             if note && self.open { self.tab = Tab::Home; let n = self.now; self.open_day((n.y, n.mo, n.d)); }
@@ -798,8 +810,10 @@ impl App {
         }
         if dr > 0.2 {
             self.g.op = a * sm(0.3, 1., dr);
-            let w = (rc.w - 30.) / 2.; let z = self.drop_zone();
-            for (i, (ic, t, s)) in [(icons::HOUSE, "На главную", "в панель ярлыков"), (icons::INBOX, "На полку", "ссылка останется там")].into_iter().enumerate() {
+            let mut zs = vec![(icons::HOUSE, "На главную", "в панель ярлыков"), (icons::INBOX, "На полку", "ссылка останется там")];
+            if self.drop_pics { zs.push((icons::WAND_SPARKLES, "Убрать фон", "PNG рядом с картинкой")); }
+            let k = zs.len() as f32; let w = (rc.w - 10. - 10. * k) / k; let z = self.drop_zone();
+            for (i, (ic, t, s)) in zs.into_iter().enumerate() {
                 let on = z == i;
                 let a = r(rc.x + 10. + (w + 10.) * i as f32, rc.y + 10., w, rc.h - 20.);
                 let k = self.ease(id("dz", i), if on { 1. } else { 0. }, 18.);
@@ -844,8 +858,8 @@ impl App {
                 Toast::Info(ic, s) => { self.g.icon(ic, ix, cy, 18., rgb(0x64D2FF), 1.8, false); self.g.text(&s, full, F::Med, 13.5, T1, Al::L); }
                 Toast::Saved(t, _) => {
                     self.g.circle(ix, cy, 12., rgb(0x34C759).a(0.2)); self.g.icon(icons::CHECK, ix, cy, 14., rgb(0x34C759), 2.4, false);
-                    let w = self.g.width("Скачано", F::Semi, 13.5);
-                    self.g.text("Скачано", r(tx, rc.y, w + 4., rc.h), F::Semi, 13.5, T1, Al::L);
+                    let w = self.g.width(self.saved_lbl, F::Semi, 13.5);
+                    self.g.text(self.saved_lbl, r(tx, rc.y, w + 4., rc.h), F::Semi, 13.5, T1, Al::L);
                     let sw = self.g.width("Показать", F::Med, 12.);
                     let sx = rc.right() - 18. - sw;
                     self.g.text(&t, r(tx + w + 10., rc.y, (sx - 30.) - (tx + w + 10.), rc.h), F::Reg, 12.5, T2, Al::L);
@@ -1287,7 +1301,20 @@ impl App {
 
     // ---------- drag and drop ----------
     /// Which half of the drop area the pointer is over: 0 home panel, 1 shelf.
-    pub fn drop_zone(&self) -> usize { if self.inp.m.0 < WW / 2. { 0 } else { 1 } }
+    pub fn drop_zone(&self) -> usize {
+        if self.drop_pics && !self.open { let rc = self.rect(); return (((self.inp.m.0 - rc.x) / (rc.w / 3.)).floor().clamp(0., 2.)) as usize }
+        if self.inp.m.0 < WW / 2. { 0 } else { 1 }
+    }
+    /// Pictures dropped on "Убрать фон": each becomes a job in the pill, like a download.
+    pub fn no_bg(&mut self, f: Vec<String>) {
+        for p in f.into_iter().filter(|p| crate::bg::is_image(p)) {
+            self.dl_seq += 1; let id = self.dl_seq;
+            let title = std::path::Path::new(&p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            self.jobs.push(Job { id, title, kind: crate::dl::Kind::NoBg, p: 0., st: 0, thumb: None, bmp: None });
+            self.acts.push(Act::NoBg(id, p));
+        }
+        self.busy = true;
+    }
     pub fn over_tab(&self, t: Tab) -> bool { self.open && self.tab_rects[t as usize].inset(-6.).has(self.inp.m) }
     fn shelf_rows(&self) -> usize { (self.cfg.shelf.len() + 7) / 8 }
     /// Puts links on the shelf, at the drop point when it is over the grid; ones already there move.

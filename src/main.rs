@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -33,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -45,6 +45,8 @@ fn main() {
     if a.get(1).map(|s| s == "--shot").unwrap_or(false) { shot::run(&a[2..]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--dltest").unwrap_or(false) { dl::selftest(&a[2]); return }
+    #[cfg(feature = "diag")]
+    if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
     // used by the uninstaller: nobody should be left with an empty desktop
     // 2.x put a dock in place of the Windows taskbar: give the taskbar back
     taskbar_back();
@@ -109,7 +111,8 @@ unsafe fn run() -> Result<()> {
     let stash = stash::Stash::new(app.cfg.stash.clone(), app.cfg.stash_pos);
     let upd_tx = upd::start(bus.clone());
     let dl_tx = dl::start(bus.clone());
-    UI = Some(Ui { upd_tx, dl_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    let bg_tx = bg::start(bus.clone());
+    UI = Some(Ui { upd_tx, dl_tx, bg_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
@@ -157,6 +160,7 @@ fn on_stash_drop(e: desk::DropEv) {
     match e {
         Enter(..) | Over(..) => { u.stash.over = true; u.stash.hide_at = None; }
         Leave => u.stash.over = false,
+        Pictures(_) => {}
         Files(f) => {
             u.stash.over = false;
             // our own files coming back to where they were: nothing moves
@@ -196,7 +200,7 @@ pub extern "system" fn stash_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 fn on_drop(e: desk::DropEv) {
     let Some(u) = ui() else { return };
-    #[cfg(feature = "diag")] diag(&format!("drop {}", match &e { desk::DropEv::Enter(x, y) => format!("enter {x} {y}"), desk::DropEv::Over(x, y) => format!("over {x} {y}"), desk::DropEv::Leave => "leave".into(), desk::DropEv::Files(f) => format!("files {f:?}") }));
+    #[cfg(feature = "diag")] diag(&format!("drop {}", match &e { desk::DropEv::Enter(x, y) => format!("enter {x} {y}"), desk::DropEv::Over(x, y) => format!("over {x} {y}"), desk::DropEv::Leave => "leave".into(), desk::DropEv::Files(f) => format!("files {f:?}"), desk::DropEv::Pictures(b) => format!("pictures {b}") }));
     let own = u.modal; // something of ours is being dragged: it can only go to the home panel
     if own && !u.app.open { return }
     use desk::DropEv::*;
@@ -211,11 +215,13 @@ fn on_drop(e: desk::DropEv) {
             u.app.dropping = !own || matches!(u.app.tab, Tab::Home | Tab::Shelf);
         }
         Leave => u.app.dropping = false,
+        Pictures(b) => u.app.drop_pics = b && !own,
         Files(f) => {
             let zone = if u.app.open { if u.app.tab == Tab::Home { 0 } else { 1 } } else { u.app.drop_zone() };
             u.app.dropping = false;
             let n = f.len();
-            if n == 0 { if !own { u.app.toast(Toast::Info(icons::X, "Сюда только файлы и папки".into()), 2.); } }
+            if zone == 2 { u.app.no_bg(f); }
+            else if n == 0 { if !own { u.app.toast(Toast::Info(icons::X, "Сюда только файлы и папки".into()), 2.); } }
             else if zone == 0 {
                 u.add_dock(f);
                 if !u.app.open { u.app.toast(Toast::Info(icons::HOUSE, if n == 1 { "Добавлено на главную".into() } else { format!("На главную: {n}") }), 1.8); }
@@ -525,6 +531,8 @@ impl Ui {
                     Act::DlInfo(id, url) => { let _ = self.dl_tx.send(dl::Cmd::Info(id, url)); }
                     Act::DlStart(id, url, k) => { let _ = self.dl_tx.send(dl::Cmd::Start(id, url, k)); }
                     Act::DlCancel(id) => { let _ = self.dl_tx.send(dl::Cmd::Cancel(id)); }
+                    Act::NoBg(id, p) => { let _ = self.bg_tx.send(bg::Cmd::Run(id, p)); }
+                    Act::BgCancel(id) => { let _ = self.bg_tx.send(bg::Cmd::Cancel(id)); }
                     Act::Reveal(p) => { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn(); }
                     Act::UpdCheck => { let _ = self.upd_tx.send(upd::Cmd::Check); }
                     Act::Update(url, sha) => { let _ = self.upd_tx.send(upd::Cmd::Download(url, sha)); }
