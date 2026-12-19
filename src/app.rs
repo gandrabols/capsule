@@ -781,7 +781,7 @@ impl App {
         let sy = rt.bottom() - 58.;
         if self.toggle("clipsync", rt.x + 16., sy, self.cfg.clip_sync) { self.cfg.clip_sync = !self.cfg.clip_sync; self.acts.push(Act::Save); }
         self.g.text("Общий буфер обмена", r(rt.x + 72., sy - 1., rt.w - 84., 17.), F::Med, 12.5, T1, Al::L);
-        self.g.text("скопировал на одном моём — вставил на другом", r(rt.x + 72., sy + 15., rt.w - 84., 15.), F::Reg, 11., T3, Al::L);
+        self.g.text("копируй на одном — вставляй на другом", r(rt.x + 72., sy + 15., rt.w - 84., 15.), F::Reg, 11., T3, Al::L);
         self.g.text(&foot, r(rt.x + 12., rt.bottom() - 22., rt.w - 24., 16.), F::Reg, 11., T3, Al::C);
         if let Some((k, a)) = act {
             match a {
@@ -1248,6 +1248,7 @@ impl App {
             Dev { key: "D".into(), alias: "DESKTOP-7Q2 · ПК".into(), model: "Windows".into(), phone: false, ok: false, mine: false, online: true, capsule: true },
         ];
         self.lan_alias = "Хасан · ПК".into(); self.fr_mode = 1;
+        self.cfg.lan_side = vec![("B".into(), 1)];
         self.asks.clear();
         if ask { self.asks.push(Ask { kind: 2, key: "x".into(), fid: 0, who: "Juicy Mango".into(), what: "кидает 3 файла · 12 МБ".into() }); }
     }

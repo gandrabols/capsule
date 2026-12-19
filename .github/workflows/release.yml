@@ -20,6 +20,9 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      skip: ${{ steps.ver.outputs.skip }}
     env:
       SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
@@ -136,3 +139,17 @@ jobs:
           else
             gh release create "$tag" dist/Capsule-Setup.exe dist/Capsule-Setup.exe.sha256 --target "$GITHUB_SHA" --title "Capsule ${tag#v}" --notes-file "$notes"
           fi
+
+  # Capsule for Mac: built on a Mac, attached to the same release once it exists
+  mac:
+    needs: build
+    if: needs.build.outputs.skip != '1'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Capsule.app
+        run: bash mac/bundle.sh
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.build.outputs.tag }}" mac/dist/Capsule-Mac.zip --clobber -R "$GITHUB_REPOSITORY"

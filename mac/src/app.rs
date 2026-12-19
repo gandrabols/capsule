@@ -208,7 +208,7 @@ pub fn run() {
         match event {
             Event::NewEvents(StartCause::Init) => {
                 let m = app.menu();
-                app.tray = TrayIconBuilder::new().with_icon(icon()).with_icon_as_template(true).with_tooltip("Capsule").with_menu(Box::new(m)).build().ok();
+                app.tray = TrayIconBuilder::new().with_icon_templated(icon()).with_tooltip("Capsule").with_menu(Box::new(m)).build().ok();
                 // the edges of the main screen: 3 pixels, almost invisible, there for files dragged onto them
                 if let Some(mon) = target.primary_monitor() {
                     let (pos, size) = (mon.position(), mon.size());

@@ -1993,7 +1993,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "ostrov"
-version = "3.4.0"
+version = "3.5.0"
 dependencies = [
  "bytes",
  "getrandom 0.2.17",
