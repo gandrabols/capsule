@@ -1501,7 +1501,8 @@ impl App {
             let h = self.hit(id("wset", 0), w);
             self.g.rrect(w, 22., white(0.05 * h.h));
             self.g.icon(icons::CLOUD_SUN, w.cx(), w.y + 58., 38., rgb(0xFFD257), 2., false);
-            let (a, b) = if self.cfg.city.is_empty() { ("Укажи город", "и здесь будет погода") } else { (wt.err.as_str(), self.cfg.city.as_str()) };
+            // "Нет связи: причина" — the reason goes on the second line in place of the city
+            let (a, b) = if self.cfg.city.is_empty() { ("Укажи город", "и здесь будет погода") } else { wt.err.split_once(": ").unwrap_or((wt.err.as_str(), self.cfg.city.as_str())) };
             let (a, b) = (if a.is_empty() { "Загружаю…" } else { a }.to_string(), b.to_string());
             self.g.text(&a, r(w.x + 6., w.y + 92., w.w - 12., 22.), F::Semi, 14., T1, Al::C);
             self.g.text(&b, r(w.x + 6., w.y + 113., w.w - 12., 18.), F::Reg, 12., T2, Al::C);
@@ -2025,7 +2026,7 @@ impl App {
         self.input("city", r(c.x + 14., c.y + 40., c.w - 14. - 108., 34.), Focus::City, "Например, Лион", Some(icons::MAP_PIN));
         let a = r(c.right() - 100., c.y + 40., 86., 34.); let h = self.hit(id("cok", 0), a);
         self.g.rrect(a, 17., T1.a(0.88 + 0.12 * h.h)); self.g.text("Готово", a, F::Semi, 13., rgb(0x15161A), Al::C); if h.click { self.set_city(); }
-        if !self.cfg.city.is_empty() { let s = if self.weather.ok { format!("{}, {}", self.weather.city, deg(self.weather.temp)) } else { self.weather.err.clone() }; self.g.text(&s, r(c.right() - 176., c.y + 10., 160., 20.), F::Reg, 12., T2, Al::R); }
+        if !self.cfg.city.is_empty() { let s = if self.weather.ok { format!("{}, {}", self.weather.city, deg(self.weather.temp)) } else { self.weather.err.split(": ").next().unwrap_or("").to_string() }; self.g.text(&s, r(c.right() - 176., c.y + 10., 160., 20.), F::Reg, 12., T2, Al::R); }
         let g = r(b.x + 384., b.y + 100., 340., 76.); self.tile(g);
         self.g.text("Плотность стекла", r(g.x + 16., g.y + 10., 200., 20.), F::Med, 13.5, T1, Al::L);
         self.g.icon(icons::DROPLET, g.x + 25., g.y + 50., 15., T2, 1.8, false);

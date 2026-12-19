@@ -71,7 +71,7 @@ pub fn start(bus: Bus, city: String) -> Sender<Cmd> {
                     for k in 0..4 {
                         match weather(&c) {
                             Some(w) => { b.send(Ev::Weather(w)); return }
-                            None => { if k == 0 { b.send(Ev::Weather(Weather { err: "Нет связи".into(), city: c.clone(), ..Default::default() })); } std::thread::sleep(Duration::from_secs(20 * (k + 1))); }
+                            None => { if k == 0 { { let r = why(); b.send(Ev::Weather(Weather { err: if r.is_empty() { "Нет связи".into() } else { format!("Нет связи: {r}") }, city: c.clone(), ..Default::default() })); } } std::thread::sleep(Duration::from_secs(20 * (k + 1))); }
                         }
                     }
                 });
@@ -94,24 +94,120 @@ pub fn weather(city: &str) -> Option<Weather> {
 }
 pub(crate) fn enc(s: &str) -> String { s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 
-pub(crate) fn http(host: &str, path: &str) -> Option<Vec<u8>> {
+static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The proxy Windows is set to use for https (VPN apps and bypass tools usually set one): "host:port".
+/// Explicit settings first, then a PAC script or auto-detection, asked for this very host.
+pub fn sysproxy() -> Option<String> {
     unsafe {
-        let s = WinHttpOpen(w!("Capsule/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
+        // what VPN apps and bypass tools write: ProxyEnable / ProxyServer under Internet Settings
+        if let Some(p) = reg_proxy() { return Some(p) }
+        let mut c = WINHTTP_CURRENT_USER_IE_PROXY_CONFIG::default();
+        if WinHttpGetIEProxyConfigForCurrentUser(&mut c).is_err() { return None }
+        let take = |p: PWSTR| -> Option<String> { if p.is_null() { return None } let s = p.to_string().ok(); let _ = GlobalFree(Some(HGLOBAL(p.0 as _))); s };
+        let (list, pac, auto) = (take(c.lpszProxy), take(c.lpszAutoConfigUrl), c.fAutoDetect.as_bool());
+        let _ = take(c.lpszProxyBypass);
+        if let Some(p) = list.as_deref().and_then(pick) { return Some(p) }
+        if pac.is_none() && !auto { return None }
+        let s = WinHttpOpen(w!("Capsule/1.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, None, None, 0);
         if s.is_null() { return None }
+        let pacw = pac.as_deref().map(wide);
+        let mut o = WINHTTP_AUTOPROXY_OPTIONS { fAutoLogonIfChallenged: true.into(), ..Default::default() };
+        if let Some(u) = &pacw { o.dwFlags = WINHTTP_AUTOPROXY_CONFIG_URL; o.lpszAutoConfigUrl = PCWSTR(u.as_ptr()); }
+        else { o.dwFlags = WINHTTP_AUTOPROXY_AUTO_DETECT; o.dwAutoDetectFlags = WINHTTP_AUTO_DETECT_TYPE_DHCP | WINHTTP_AUTO_DETECT_TYPE_DNS_A; }
+        let mut info = WINHTTP_PROXY_INFO::default();
+        let r = WinHttpGetProxyForUrl(s, w!("https://api.open-meteo.com/"), &mut o, &mut info).is_ok();
+        let _ = WinHttpCloseHandle(s);
+        let p = take(info.lpszProxy); let _ = take(info.lpszProxyBypass);
+        if r { p.as_deref().and_then(pick) } else { None }
+    }
+}
+fn reg_proxy() -> Option<String> {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings");
+        let mut on = 0u32; let mut n = 4u32;
+        if RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyEnable"), RRF_RT_REG_DWORD, None, Some(&mut on as *mut u32 as *mut _), Some(&mut n)).is_err() || on == 0 { return None }
+        let mut buf = vec![0u16; 1024]; let mut n = (buf.len() * 2) as u32;
+        if RegGetValueW(HKEY_CURRENT_USER, key, w!("ProxyServer"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut n)).is_err() { return None }
+        let s = String::from_utf16_lossy(&buf[..(n as usize / 2)]); pick(s.trim_end_matches('\0'))
+    }
+}
+
+/// From "1.2.3.4:8080" or "http=a:1;https=b:2;socks=c:3" the one an https request would use. SOCKS is left out.
+fn pick(list: &str) -> Option<String> {
+    let items: Vec<&str> = list.split([';', ' ']).map(str::trim).filter(|x| !x.is_empty()).collect();
+    let by = |k: &str| items.iter().find_map(|x| x.strip_prefix(k)).map(str::to_string);
+    let p = by("https=").or_else(|| by("http=")).or_else(|| items.iter().find(|x| !x.contains('=')).map(|x| x.to_string()))?;
+    let p = p.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string();
+    if p.is_empty() { None } else { Some(p) }
+}
+
+/// What went wrong with the last web request, in plain words.
+pub fn why() -> String {
+    match LAST.load(std::sync::atomic::Ordering::Relaxed) {
+        12007 => "нет интернета".into(),
+        12029 | 12030 | 12031 => "не пускает VPN или антивирус".into(),
+        12002 => "сеть не отвечает".into(),
+        12175 | 12157 | 12045 | 12038 | 12037 | 12169 => "проверь дату и время".into(),
+        0 => String::new(),
+        n if n > 100_000 => format!("сайт ответил {}", n - 100_000),
+        n => format!("ошибка {n}"),
+    }
+}
+
+/// A line in %LOCALAPPDATA%\Capsule\net.log, to see later why the network didn't work. Small, keeps the end.
+pub fn netlog(line: &str) {
+    let d = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME);
+    let _ = std::fs::create_dir_all(&d); let f = d.join("net.log");
+    let mut old = std::fs::read_to_string(&f).unwrap_or_default();
+    if old.len() > 100_000 { old = old[old.len() - 60_000..].split_once('\n').map(|x| x.1.to_string()).unwrap_or_default(); }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _ = std::fs::write(&f, format!("{old}{t} {line}\n"));
+}
+
+/// GET over https. Windows' own proxy rules first; then the proxy a VPN or bypass tool set; then straight out.
+pub(crate) fn http(host: &str, path: &str) -> Option<Vec<u8>> {
+    let px = sysproxy();
+    let mut ways: Vec<Option<Option<&str>>> = vec![None];              // None = automatic
+    if let Some(p) = px.as_deref() { ways.push(Some(Some(p))); }        // that proxy by name
+    ways.push(Some(None));                                              // no proxy
+    let mut errs = vec![];
+    for w in ways {
+        if let Some(b) = http1(host, path, w) { LAST.store(0, std::sync::atomic::Ordering::Relaxed); return Some(b) }
+        errs.push(LAST.load(std::sync::atomic::Ordering::Relaxed));
+    }
+    // when a VPN's proxy is set, its answer is the one that tells what is wrong
+    if px.is_some() { LAST.store(errs[1], std::sync::atomic::Ordering::Relaxed); }
+    netlog(&format!("http {host}: {} (proxy {:?})", why(), px));
+    None
+}
+fn http1(host: &str, path: &str, way: Option<Option<&str>>) -> Option<Vec<u8>> {
+    unsafe {
+        let pw = way.flatten().map(wide);
+        let s = match (way, &pw) {
+            (None, _) => WinHttpOpen(w!("Capsule/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0),
+            (Some(Some(_)), Some(p)) => WinHttpOpen(w!("Capsule/1.0"), WINHTTP_ACCESS_TYPE_NAMED_PROXY, PCWSTR(p.as_ptr()), w!("<local>"), 0),
+            _ => WinHttpOpen(w!("Capsule/1.0"), WINHTTP_ACCESS_TYPE_NO_PROXY, None, None, 0),
+        };
+        if s.is_null() { LAST.store(GetLastError().0, std::sync::atomic::Ordering::Relaxed); return None }
         let _ = WinHttpSetTimeouts(s, 6000, 6000, 8000, 8000);
         let (h, p) = (wide(host), wide(path));
         let c = WinHttpConnect(s, PCWSTR(h.as_ptr()), 443, 0);
         let q = if c.is_null() { c } else { WinHttpOpenRequest(c, w!("GET"), PCWSTR(p.as_ptr()), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE) };
         let mut out = None;
         if !q.is_null() && WinHttpSendRequest(q, None, None, 0, 0, 0).is_ok() && WinHttpReceiveResponse(q, std::ptr::null_mut()).is_ok() {
+            let mut code = 0u32; let mut n = 4u32;
+            let _ = WinHttpQueryHeaders(q, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut code as *mut u32 as *mut _), &mut n, std::ptr::null_mut());
             let mut b = Vec::new(); let mut buf = [0u8; 8192];
             loop {
                 let mut n = 0;
                 if WinHttpReadData(q, buf.as_mut_ptr() as *mut _, 8192, &mut n).is_err() || n == 0 || b.len() > 2_000_000 { break }
                 b.extend_from_slice(&buf[..n as usize]);
             }
-            out = Some(b);
-        }
+            // a proxy or a block page answering instead of the site is not an answer
+            if (200..300).contains(&code) { out = Some(b) } else { LAST.store(100_000 + code, std::sync::atomic::Ordering::Relaxed); }
+        } else { LAST.store(GetLastError().0, std::sync::atomic::Ordering::Relaxed); }
         for x in [q, c, s] { if !x.is_null() { let _ = WinHttpCloseHandle(x); } }
         out
     }

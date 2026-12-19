@@ -195,10 +195,21 @@ pub fn start(bus: Bus) -> std::sync::mpsc::Sender<Cmd> {
         rt.block_on(async move {
             let (name, friends) = load();
             let st: St = Arc::new(Mutex::new(State { name, friends, invites: vec![], joining: Default::default(), asking: Default::default(), out: Default::default(), inc: Default::default(), conns: Default::default() }));
-            let ep = match Endpoint::builder(presets::N0).secret_key(identity()).alpns(vec![ALPN.to_vec()]).bind().await {
+            // Windows' own certificate store (antivirus HTTPS scanning installs its roots there) and the proxy
+            // a VPN or bypass tool set for Windows: through it the relay is reachable where direct traffic is blocked
+            let px = crate::sys::sysproxy();
+            crate::sys::netlog(&format!("friends: start, proxy {px:?}"));
+            let ep = match endpoint(Some(identity()), px.clone(), true).await {
                 Ok(e) => e,
-                Err(_) => { bus.send(Ev::P2p(PEv::Fail("Сеть для друзей не запустилась".into()))); return }
+                Err(e) => {
+                    crate::sys::netlog(&format!("friends: with Windows certificates: {e:#}"));
+                    match endpoint(Some(identity()), px, false).await {
+                        Ok(e) => e,
+                        Err(e) => { crate::sys::netlog(&format!("friends: bind failed: {e:#}")); bus.send(Ev::P2p(PEv::Fail("Сеть для друзей не запустилась".into()))); return }
+                    }
+                }
             };
+            { let ep = ep.clone(); tokio::spawn(async move { let r = ready(&ep, 20).await; crate::sys::netlog(&format!("friends: relay {:?}, me {}", r, ep.id())); }); }
             // incoming
             { let (ep, st, bus) = (ep.clone(), st.clone(), bus.clone()); tokio::spawn(async move {
                 while let Some(inc) = ep.accept().await {
@@ -226,11 +237,46 @@ fn friends_ev(st: &St, bus: &Bus) {
 fn friend(st: &St, id: &EndpointId) -> Option<Friend> { st.lock().unwrap().friends.iter().find(|f| f.id == id.to_string()).cloned() }
 fn name_of(st: &St, id: &EndpointId) -> String { friend(st, id).map(|f| f.name).unwrap_or_else(|| "Друг".into()) }
 
+/// Our endpoint. `system`: trust Windows' certificate store (antivirus HTTPS scanning puts its roots there);
+/// otherwise the built-in Mozilla list. `proxy`: the proxy a VPN or bypass tool set for Windows.
+async fn endpoint(key: Option<SecretKey>, proxy: Option<String>, system: bool) -> Result<Endpoint, String> {
+    let mut b = Endpoint::builder(presets::N0).alpns(vec![ALPN.to_vec()]);
+    if let Some(k) = key { b = b.secret_key(k); }
+    if system { b = b.ca_tls_config(iroh::tls::CaTlsConfig::system()); }
+    if let Some(u) = proxy.and_then(|p| format!("http://{p}").parse().ok()) { b = b.proxy_url(u); }
+    b.bind().await.map_err(|e| format!("{e:#}"))
+}
+
+/// Wait until we hold a connection to our relay (the meeting point that works through any router), up to `secs`.
+/// Err carries the reason in plain words.
+async fn ready(ep: &Endpoint, secs: u64) -> Result<(), String> {
+    use iroh::Watcher;
+    if offline_test() { return Ok(()) }
+    let t = Instant::now();
+    loop {
+        let v = ep.home_relay_status().get();
+        if v.iter().any(|r| r.is_connected()) { return Ok(()) }
+        if t.elapsed() > Duration::from_secs(secs) {
+            let e = v.iter().find_map(|r| r.last_error().map(|e| format!("{e:#}"))).unwrap_or_else(|| "нет ответа".into());
+            crate::sys::netlog(&format!("friends: relay not reached: {e}"));
+            return Err(e)
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+/// Two copies on one machine without internet (the self-check): no relay to wait for.
+fn offline_test() -> bool { cfg!(feature = "diag") && std::env::var("CAP_NORELAY").is_ok() }
+const NO_RELAY: &str = "Нет связи с сервером друзей — включи VPN или разреши Capsule в антивирусе";
+
 /// A connection to a friend: the one we have if it is alive, else a new one (15 s to find them).
 async fn conn(ep: &Endpoint, st: &St, bus: &Bus, id: EndpointId, addr: Option<EndpointAddr>) -> Option<Connection> {
     if let Some(c) = st.lock().unwrap().conns.get(&id).cloned() { if c.close_reason().is_none() { return Some(c) } }
     let addr = addr.or_else(|| friend(st, &id).map(|f| addr_of(id, &f.addrs, &f.relay))).unwrap_or_else(|| EndpointAddr::new(id));
-    let c = tokio::time::timeout(Duration::from_secs(15), ep.connect(addr, ALPN)).await.ok()?.ok()?;
+    let c = match tokio::time::timeout(Duration::from_secs(30), ep.connect(addr, ALPN)).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => { crate::sys::netlog(&format!("friends: connect {}: {e:#}", id.fmt_short())); return None }
+        Err(_) => { crate::sys::netlog(&format!("friends: connect {}: timed out", id.fmt_short())); return None }
+    };
     st.lock().unwrap().conns.insert(id, c.clone());
     // the other side may speak first on this connection too
     { let (ep, st, bus, c) = (ep.clone(), st.clone(), bus.clone(), c.clone()); tokio::spawn(async move { serve(&ep, &st, &bus, c).await; }); }
@@ -258,8 +304,9 @@ async fn command(ep: &Endpoint, st: &St, bus: &Bus, c: Cmd) {
             for id in ids.iter().filter_map(|i| i.parse().ok()) { let _ = tell(ep, st, bus, id, json!({"t": "rename", "name": n})).await; }
         }
         Cmd::Invite => {
-            // give the network a moment to learn our public address and relay
-            let _ = tokio::time::timeout(Duration::from_secs(4), ep.online()).await;
+            // a code is only good if it names a relay we are really connected to
+            if ready(ep, 12).await.is_err() { bus.send(Ev::P2p(PEv::Fail(NO_RELAY.into()))); return }
+            let _ = tokio::time::timeout(Duration::from_secs(3), ep.online()).await;
             let nonce = rnd64();
             { let mut s = st.lock().unwrap(); s.invites.retain(|x| x.1.elapsed() < INVITE_LIFE); s.invites.push((nonce, Instant::now())); }
             let (relay, ips) = my_addr(ep);
@@ -270,8 +317,9 @@ async fn command(ep: &Endpoint, st: &St, bus: &Bus, c: Cmd) {
             if id == ep.id() { bus.send(Ev::P2p(PEv::Fail("Это твой собственный код".into()))); return }
             if friend(st, &id).is_some() { bus.send(Ev::P2p(PEv::Info("Вы уже друзья".into()))); return }
             st.lock().unwrap().joining.insert(id, Instant::now());
-            let _ = tokio::time::timeout(Duration::from_secs(4), ep.online()).await;
-            let Some(c) = conn(ep, st, bus, id, Some(addr_of(id, &addrs, &relay))).await else { bus.send(Ev::P2p(PEv::Fail("Не получилось связаться — друг в сети?".into()))); return };
+            if ready(ep, 12).await.is_err() { bus.send(Ev::P2p(PEv::Fail(NO_RELAY.into()))); return }
+            if relay.is_none() && !offline_test() { bus.send(Ev::P2p(PEv::Fail("В этом коде нет сервера связи — пусть друг обновит Capsule и создаст новый код".into()))); return }
+            let Some(c) = conn(ep, st, bus, id, Some(addr_of(id, &addrs, &relay))).await else { bus.send(Ev::P2p(PEv::Fail("Не получилось связаться — у друга открыт Capsule?".into()))); return };
             let (my_relay, my_ips) = my_addr(ep);
             let r = ask(&c, json!({"t": "join", "nonce": nonce, "name": me(), "addrs": my_ips.iter().map(|a| a.to_string()).collect::<Vec<_>>(), "relay": my_relay})).await;
             // remember how we found them, for when the welcome comes
@@ -296,6 +344,7 @@ async fn command(ep: &Endpoint, st: &St, bus: &Bus, c: Cmd) {
         Cmd::Poke(ids, k) => {
             let Ok(id) = ids.parse::<EndpointId>() else { return };
             if tell(ep, st, bus, id, json!({"t": "poke", "k": k})).await { bus.send(Ev::P2p(PEv::Info(format!("Доставлено · {}", name_of(st, &id))))); }
+            else if ready(ep, 0).await.is_err() { bus.send(Ev::P2p(PEv::Fail(NO_RELAY.into()))); }
             else { bus.send(Ev::P2p(PEv::Fail(format!("{} не в сети", name_of(st, &id))))); }
         }
         Cmd::Send(ids, files) => {
@@ -471,6 +520,25 @@ fn free(d: &Path, name: &str) -> PathBuf {
 
 /// Test hook (diag builds): two copies talk on one machine, by a script. Each writes what it hears to bot.log in CAP_HOME.
 #[cfg(feature = "diag")]
+/// Self-check of the network path: which proxy Windows gives, the weather through it, and our relay.
+#[cfg(feature = "diag")]
+pub fn nettest() {
+    println!("proxy: {:?}", crate::sys::sysproxy());
+    let w = crate::sys::weather("Paris");
+    println!("weather: {:?} / why: {}", w.map(|w| (w.ok, w.temp, w.err)), crate::sys::why());
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    rt.block_on(async {
+        let px = crate::sys::sysproxy();
+        let ep = match endpoint(None, px.clone(), true).await { Ok(e) => Ok(e), Err(e) => { println!("system certs: {e:#}"); endpoint(None, px, false).await } };
+        match ep {
+            Ok(ep) => println!("relay: {:?}", ready(&ep, 15).await),
+            Err(e) => println!("bind: {e:#}"),
+        }
+    });
+}
+#[cfg(not(feature = "diag"))]
+pub fn nettest() {}
+
 pub fn bot(role: &str) {
     use std::io::Write;
     let home = home_override().expect("CAP_HOME");
