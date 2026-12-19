@@ -48,7 +48,7 @@ float sd(float2 a){
   float2 hs=max(r0.zw,1); float2 u=(a-r0.xy)/hs;
   d-=mo.x*exp(-u.x*u.x*2.4)*clamp(u.y,-1,1);
   d-=mo.y*exp(-u.y*u.y*2.0)*saturate(abs(u.x));
-  if(mo.z>0.01){ float an=atan2(u.y*hs.y,u.x*hs.x); d-=mo.z*(0.6*sin(an*5+mo.w*7)+0.4*sin(an*9-mo.w*11)); }
+  if(mo.z>0.01){ float an=atan2(u.y*hs.y,u.x*hs.x); d-=mo.z*sin(an*2+mo.w*3.0); }
   // pulled toward a point (a file held near, the pointer close by)
   if(mo2.x>0.01){ float2 g=(a-mo2.yz)/(80*win.z); d-=mo2.x*exp(-dot(g,g)); }
   // a second drop that pours out of the glass or is drawn back in

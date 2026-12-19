@@ -35,28 +35,28 @@ impl Motion {
     pub fn emote(&mut self, e: Emote) {
         match e {
             // anticipation: down a little before going out
-            Emote::Crouch => { self.sq = -0.06; self.sqv = 0.; self.ripple = self.ripple.max(0.8); }
+            Emote::Crouch => { self.sq = -0.025; self.sqv = 0.; }
             // something went in: taller for a moment, then wobbles back
-            Emote::Gulp => { self.sqv += 1.4; self.ripple = self.ripple.max(0.7); }
-            Emote::Hop => { self.jyv -= 260.; self.sqv += 0.9; }
+            Emote::Gulp => { self.sqv += 0.5; }
+            Emote::Hop => { self.jyv -= 90.; self.sqv += 0.3; }
             Emote::Shake => { self.shake = 0.62; }
-            Emote::Pulse => { self.sqv -= 1.1; self.ripple = self.ripple.max(0.6); }
+            Emote::Pulse => { self.sqv -= 0.45; }
             Emote::Ripple(a) => { self.ripple = self.ripple.max(a); }
         }
     }
     /// Steps the pose; true while anything still moves.
     fn step(&mut self, dt: f32, shell_vh: f32) -> bool {
         let n = (dt / 0.004).ceil().max(1.) as i32; let h = dt / n as f32;
-        let (k, c) = ((std::f32::consts::TAU / 0.34).powi(2), 2. * 0.32 * std::f32::consts::TAU / 0.34);
-        let (k2, c2) = ((std::f32::consts::TAU / 0.42).powi(2), 2. * 0.45 * std::f32::consts::TAU / 0.42);
+        let (k, c) = ((std::f32::consts::TAU / 0.36).powi(2), 2. * 0.72 * std::f32::consts::TAU / 0.36);
+        let (k2, c2) = ((std::f32::consts::TAU / 0.40).powi(2), 2. * 0.80 * std::f32::consts::TAU / 0.40);
         for _ in 0..n {
             self.sqv += (-k * self.sq - c * self.sqv) * h; self.sq += self.sqv * h;
             self.jyv += (-k * self.jy - c * self.jyv) * h; self.jy += self.jyv * h;
             self.jxv += (-k * self.jx - c * self.jxv) * h; self.jx += self.jxv * h;
             // the inside follows the glass on a softer spring: pushed by how fast the glass grows
-            self.lagv += (-k2 * self.lag - c2 * self.lagv - shell_vh * 2.2) * h; self.lag += self.lagv * h;
+            self.lagv += (-k2 * self.lag - c2 * self.lagv - shell_vh * 1.0) * h; self.lag += self.lagv * h;
         }
-        self.lag = self.lag.clamp(-7., 7.);
+        self.lag = self.lag.clamp(-3., 3.);
         if self.shake > 0. { self.shake = (self.shake - dt).max(0.); }
         self.ripple *= (-dt * 3.2).exp(); if self.ripple < 0.01 { self.ripple = 0.; }
         if self.pulse > 0. { self.pulse -= dt; if self.pulse <= 0. { self.pulse = 1.1; self.emote(Emote::Pulse); } }
@@ -65,7 +65,7 @@ impl Motion {
         !still || self.shake > 0. || self.ripple > 0. || self.pulse > 0.
     }
     /// Sideways shiver of an error: a quick "no-no" that dies away.
-    fn shiver(&self) -> f32 { if self.shake <= 0. { 0. } else { let t = 0.62 - self.shake; 7.5 * (t * 44.).sin() * (-t * 6.5).exp() } }
+    fn shiver(&self) -> f32 { if self.shake <= 0. { 0. } else { let t = 0.62 - self.shake; 4. * (t * 26.).sin() * (-t * 8.).exp() } }
 }
 fn sm(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0., 1.); t * t * (3. - 2. * t) }
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
@@ -309,7 +309,7 @@ impl App {
             use crate::sfx::Sfx;
             let s = match &t { Toast::Saved(..) => Some(Sfx::Done), Toast::DlFail(_) => Some(Sfx::Error), Toast::Poke(..) => Some(Sfx::Poke), Toast::Update(_) => Some(Sfx::Ask), Toast::Info(ic, _) if *ic == icons::COPY => Some(Sfx::Tick), _ => None };
             if let Some(s) = s { self.sfx(s); }
-            match &t { Toast::Saved(..) => self.mo.emote(Emote::Gulp), Toast::DlFail(_) => self.mo.emote(Emote::Shake), Toast::Poke(..) => self.mo.emote(Emote::Hop), Toast::TimerDone => { self.mo.emote(Emote::Pulse); self.mo.pulse = 1.1; } _ => self.mo.emote(Emote::Ripple(0.5)) }
+            match &t { Toast::Saved(..) => self.mo.emote(Emote::Gulp), Toast::DlFail(_) => self.mo.emote(Emote::Shake), Toast::Poke(..) => self.mo.emote(Emote::Hop), Toast::TimerDone => { self.mo.emote(Emote::Pulse); self.mo.pulse = 1.1; } _ => {} }
         }
         if let Some((Toast::TimerDone, u)) = &self.toast { if *u > Instant::now() && t != Toast::TimerDone { return } }
         self.toast_last = t.clone();
@@ -317,7 +317,7 @@ impl App {
         self.busy = true;
     }
     pub fn set_open(&mut self, o: bool) {
-        if o != self.open { self.sfx(if o { crate::sfx::Sfx::Open } else { crate::sfx::Sfx::Close }); self.mo.emote(if o { Emote::Crouch } else { Emote::Ripple(0.9) }); }
+        if o != self.open { self.sfx(if o { crate::sfx::Sfx::Open } else { crate::sfx::Sfx::Close }); if o { self.mo.emote(Emote::Crouch); } }
         if o == self.open { return }
         if self.catching.take().is_some() { self.acts.push(Act::CatchKey(None)); }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
@@ -328,13 +328,13 @@ impl App {
             self.tt.v = 1.; self.tt.t = 1.;
             let (w, h) = self.target();
             // the glass spreads first, then pours down, with a little give at the end
-            self.w.set(w, 0.30, 0.72); self.h.set(h, 0.44, 0.60); self.ot.set(1., 0.32, 1.);
+            self.w.set(w, 0.32, 0.90); self.h.set(h, 0.40, 0.88); self.ot.set(1., 0.32, 1.);
             self.acts.push(Act::Open);
         } else {
             self.ot.set(0., 0.22, 1.); self.reveal = false;
             self.inp.down = false; self.vol_drag = None; self.seek = None;
             let (w, h) = self.target();
-            self.w.set(w, 0.30, 0.80); self.h.set(h, 0.26, 0.86);
+            self.w.set(w, 0.30, 0.94); self.h.set(h, 0.26, 0.96);
             self.acts.push(Act::Close); self.acts.push(Act::Save);
         }
         self.tell();
@@ -1020,7 +1020,7 @@ impl App {
         // targets
         let (tw, th) = self.target();
         if !self.open {
-            if (tw, th) != (self.w.t, self.h.t) { let g = tw > self.w.t; self.w.set(tw, if g { 0.32 } else { 0.28 }, if g { 0.66 } else { 0.78 }); self.h.set(th, if g { 0.38 } else { 0.30 }, if g { 0.62 } else { 0.80 }); }
+            if (tw, th) != (self.w.t, self.h.t) { let g = tw > self.w.t; self.w.set(tw, if g { 0.32 } else { 0.28 }, if g { 0.88 } else { 0.94 }); self.h.set(th, if g { 0.36 } else { 0.30 }, if g { 0.86 } else { 0.94 }); }
         } else { self.w.t = tw; self.h.t = th; }
         let ty = if self.tucked() { -th - 30. } else { TOP };
         if ty != self.y.t { self.y.set(ty, if ty == TOP { 0.36 } else { 0.30 }, if ty == TOP { 0.66 } else { 1. }); }
@@ -1042,11 +1042,11 @@ impl App {
         if self.timer_end.is_none() && self.toast_last == Toast::TimerDone && !self.toast_on() { self.mo.pulse = 0.; }
         if self.mo.step(dt, self.h.d) { self.busy = true; }
         // stretched along the way it moves, thinner across; and the pose on top (crouch, gulp, hop)
-        let st = ((self.y.d + self.h.d) / 2600. - self.w.d / 5200.).clamp(-0.08, 0.10) * (1. - o * 0.5) + self.mo.sq;
+        let st = ((self.y.d + self.h.d) / 5200. - self.w.d / 9000.).clamp(-0.04, 0.05) * (1. - o * 0.5) + self.mo.sq;
         let (sy, sx) = (1. + st, 1. / (1. + st).max(0.5));
         let sx = 1. + (sx - 1.) * 0.7;
         // a hovered pill leans a little toward the pointer; an error shivers it sideways
-        let lean_to = if self.inp.inside && !self.open { ((self.inp.m.0 - rc0.cx()) / (rc0.w / 2.).max(1.)).clamp(-1., 1.) * 4. } else { 0. };
+        let lean_to = if self.inp.inside && !self.open { ((self.inp.m.0 - rc0.cx()) / (rc0.w / 2.).max(1.)).clamp(-1., 1.) * 2. } else { 0. };
         self.mo.lean += (lean_to - self.mo.lean) * (1. - (-dt * 10.).exp()); if (self.mo.lean - lean_to).abs() > 0.05 { self.busy = true; }
         let dx = self.mo.lean + self.mo.shiver() + self.mo.jx;
         let hh = rc0.h * sy; let ww = rc0.w * sx;
@@ -1074,16 +1074,14 @@ impl App {
             q: [light, 10. * s, 1., if has { 1. } else { 0. }],
             mo: {
                 // bows ahead as it grows or falls, side bulges as it widens; the surface ripples with what happens
-                let vy = ((self.h.d + self.y.d * 0.6) * 0.0042).clamp(-7., 10.);
-                let vx = (self.w.d * 0.0028).clamp(-6., 8.);
-                let voice = if self.voice == Some(0) { crate::voice::level().sqrt() * 2.2 } else { 0. };
-                let music = if !self.open && self.media.on && self.media.playing { self.peak.powf(0.6) * 0.35 } else { 0. };
-                let rp = self.mo.ripple * 2.4 + voice + music;
+                let vy = ((self.h.d + self.y.d * 0.6) * 0.0018).clamp(-3., 4.);
+                let vx = (self.w.d * 0.0012).clamp(-2.5, 3.);
+                let rp = self.mo.ripple * 1.2;
                 [vy * s, vx * s, rp * s, self.t]
             },
             mo2: {
                 // a file held near pulls the glass toward it
-                let pull = if self.dropping && !self.open { 9. } else if self.inp.inside && !self.open { 1.6 } else { 0. };
+                let pull = if self.dropping && !self.open { 5. } else { 0. };
                 let dr = self.drop_r(rc, o);
                 [pull * s, self.inp.m.0 * s, self.inp.m.1 * s, dr.2 * s]
             },
@@ -1139,7 +1137,10 @@ impl App {
 
     /// Cover art flies between its three places instead of popping.
     /// The drop that leads the glass when it pours down open and trails it when it is drawn back up: (x, y, radius).
-    fn drop_r(&self, rc: R, o: f32) -> (f32, f32, f32) {
+    fn drop_r(&self, _rc: R, _o: f32) -> (f32, f32, f32) {
+        // (the pouring drop is gone: the glass changes shape as one body)
+        if true { return (0., 0., 0.) }
+        let (rc, o) = (_rc, _o);
         let v = self.h.d;
         if v.abs() < 60. || self.dropping { return (0., 0., 0.) }
         // a heavy drop that stays joined to the glass by a neck: never a separate dot

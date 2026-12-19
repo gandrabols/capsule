@@ -1,6 +1,6 @@
 // Voice typing: hold the right Ctrl, speak, let go — the words are typed where the cursor is.
-// Recognition runs on this computer: whisper.cpp (carried inside Capsule) with the Whisper large-v3-turbo model
-// (5-bit), downloaded once on first use and checked against its published SHA-1. The language is the one the
+// Recognition runs on this computer: whisper.cpp (carried inside Capsule) with the Whisper "small" model, tuned
+// for speed (one pass, no retries, a listening window as long as the phrase), downloaded once on first use and checked against its published SHA-1. The language is the one the
 // keyboard is set to in the program being typed into (Russian layout → Russian), so Whisper does not have to guess.
 use crate::bus::*;
 use std::path::PathBuf;
@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Threading::*;
 
-const MODEL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
-const MODEL_SHA1: &str = "e050f7970618a659205450ad97eb95a18d69c9ee";
-const MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
+const MODEL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
+const MODEL_SHA1: &str = "55356645c2b361a969dfd0ef2c5a50d530afd8d5";
+const MODEL_FILE: &str = "ggml-small.bin";
 /// Languages by keyboard layout (primary language id), with a line of ordinary text that sets Whisper's tone and punctuation.
 pub const LANGS: [(u16, &str, &str, &str); 7] = [
     (0x19, "ru", "RU", "Привет! Это обычный текст, с запятыми, точками и вопросами?"),
@@ -84,8 +84,8 @@ fn prepare(bus: &Bus) -> Result<(), String> {
         crate::upd::get_file(MODEL, &part, &mut |p| bus.send(Ev::DlPrep(0.01 + p * 0.97, msg.into())))?;
         if sha1_file(&part).as_deref() != Some(MODEL_SHA1) { let _ = std::fs::remove_file(&part); return Err("Модель пришла повреждённой".into()) }
         std::fs::rename(&part, &m).map_err(|e| e.to_string())?;
-        // the smaller model of the first version is no longer needed
-        let _ = std::fs::remove_file(d.join("ggml-small.bin"));
+        // the big slow model of an earlier version is no longer needed
+        let _ = std::fs::remove_file(d.join("ggml-large-v3-turbo-q5_0.bin"));
         bus.send(Ev::DlPrep(1., String::new()));
     }
     Ok(())
@@ -178,10 +178,13 @@ fn recognize(pcm: &[i16]) -> Result<String, String> {
     for s in pcm { b.extend_from_slice(&s.to_le_bytes()); }
     std::fs::write(&wav, &b).map_err(|e| e.to_string())?;
     let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
+    // Whisper hears 30 s at a time; a short phrase only needs its own length (50 steps a second), which is most of the speed
+    let secs = pcm.len() as f32 / RATE as f32;
+    let ctx = (((secs + 1.5) * 50.) as u32).div_ceil(64).saturating_mul(64).clamp(256, 1500);
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new(d.join("whisper-cli.exe"))
         .arg("-m").arg(d.join(MODEL_FILE)).arg("-f").arg(&wav)
-        .args(["-l", code, "--prompt", prompt, "-bs", "5", "-bo", "5", "-nt", "-np", "-t", &threads.to_string()])
+        .args(["-l", code, "--prompt", prompt, "-bs", "1", "-bo", "1", "-nf", "-ac", &ctx.to_string(), "-nt", "-np", "-t", &threads.to_string()])
         .creation_flags(NO_WINDOW).output().map_err(|_| "Не запустилось распознавание".to_string())?;
     let _ = std::fs::remove_file(&wav);
     let text = clean(&String::from_utf8_lossy(&out.stdout));
