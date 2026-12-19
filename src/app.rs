@@ -30,14 +30,14 @@ fn sm(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0., 1.)
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Home, Desk, Shelf, Tools, Set }
+pub enum Tab { Home, Desk, Shelf, Tools, Friends, Set }
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Focus { Search, Task, City, Note, Tr }
+pub enum Focus { Search, Task, City, Note, Tr, Name, Code }
 #[derive(Clone, PartialEq, Debug)]
-pub enum Toast { Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
+pub enum Toast { Poke(String, u8), Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), ToBox(String), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -93,7 +93,7 @@ pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 5], pub dropping: bool, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
@@ -159,6 +159,10 @@ const TIPS: [(Icon, &str, &str); 4] = [
     (icons::INBOX, "Брось папку на остров", "она останется на полке, под рукой"),
 ];
 /// The quick translation shown in the island.
+/// "14 МБ"
+fn human(b: u64) -> String { let f = b as f64; if f >= 1e9 { format!("{:.1} ГБ", f / 1e9) } else if f >= 1e6 { format!("{:.0} МБ", f / 1e6) } else if f >= 1e3 { format!("{:.0} КБ", f / 1e3) } else { format!("{b} Б") } }
+/// A question from a friend that waits for a yes or no in the pill: a friend request (kind 0, by key) or a file (kind 1, by id).
+pub struct Ask { kind: u8, key: String, fid: u64, who: String, what: String }
 /// Shortcuts of the program in front, laid out in columns.
 pub struct Cheat { pub name: String, groups: crate::cheat::Groups, h: f32, scroll: f32 }
 pub struct Tr { pub src: String, pub out: String, pub from: String, pub to: String, pub busy: bool, pub err: String, pub h: f32 }
@@ -181,7 +185,7 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 5], dropping: false, drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
@@ -194,6 +198,7 @@ impl App {
     // ---------- events ----------
     pub fn event(&mut self, e: Ev) -> bool {
         match e {
+            Ev::P2p(p) => { self.p2p_event(p); true }
             Ev::DlInfo(id, r) => { if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { match r { Ok((t, h)) => { if !t.is_empty() { d.title = t; } d.maxh = Some(h); if h == 0 && d.step < 2 { d.step = 2; d.sel = 0; } } Err(e) => d.err = e } } true }
             Ev::DlThumb(id, w, h, px) => {
                 if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { d.thumb = Some((w, h, px.clone())); d.bmp = None; }
@@ -292,6 +297,7 @@ impl App {
         self.dir = if (t as i32) > (self.tab as i32) { 1. } else { -1. };
         self.day = None; self.note_in.clear();
         self.tab = t; self.search.clear(); self.focus = Focus::Search; self.scroll = (0., 0.); self.sel = 0;
+        if t == Tab::Friends { self.p2p_up(); if self.naming { self.focus = Focus::Name; } }
         self.tt = Spring::new(0., 0.28, 1.); self.tt.t = 1.;
         let (w, h) = self.target(); self.w.set(w, 0.32, 0.76); self.h.set(h, 0.36, 0.70);
         self.busy = true;
@@ -305,11 +311,12 @@ impl App {
             if let Some(t) = &self.tr { return (640., t.h) }
             if self.dl.is_some() { return (540., 126.) }
             if let Some(c) = &self.cheat { return (860., c.h) }
-            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), _ => (760., 372.) } };
+            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), Tab::Friends => (760., 422.), _ => (760., 372.) } };
         }
-        if self.dropping { return (if self.drop_pics { 600. } else { 430. }, 104.) }
+        if self.dropping { return ([0., 0., 430., 600., 760.][self.zones().len()], 104.) }
+        if !self.asks.is_empty() && !self.toast_on() { return (460., 44.) }
         if self.toast_on() {
-            return match &self.toast_last { Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
+            return match &self.toast_last { Toast::Poke(..) => (330., 44.), Toast::Info(_, s) => ((s.chars().count() as f32 * 7.2 + 72.).clamp(300., 520.), 42.), Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
         if let Some(v) = self.voice { return (if v == 0 { 280. } else { 230. }, 40.) }
         if !self.jobs.is_empty() || self.prep.is_some() { return (380., 40.) }
@@ -330,7 +337,7 @@ impl App {
     #[cfg(feature = "diag")] pub fn target_y(&self) -> f32 { self.y.t }
     pub fn animating(&self) -> bool { self.busy }
     /// Should be out of sight right now: a full-screen app is running, or nobody called for the island.
-    pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none())) }
+    pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none() && self.asks.is_empty())) }
     pub fn fully_hidden(&self) -> bool { self.tucked() && self.y.v < -self.h.v - 20. }
     pub fn next_wake(&self) -> u32 {
         let mut ms = if self.cfg.autohide && !self.open && !self.hidden { 40. } else { 250. };
@@ -379,8 +386,8 @@ impl App {
         let mut paths = std::collections::HashSet::new();
         self.results = v.into_iter().filter(|x| paths.insert(x.3.path.clone())).filter(|x| x.3.cat != Cat::Apps || seen.insert(x.3.low.clone())).take(60).map(|x| x.3.clone()).collect();
     }
-    pub fn paste(&mut self, s: &str) { if self.focus == Focus::Tr { let s: String = s.chars().take(5000).collect(); self.tr_in.push_str(&s); self.tr_edited(); return } let s: String = s.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(200).collect(); self.field().push_str(&s); self.typed(); }
-    fn field(&mut self) -> &mut String { match self.focus { Focus::Search => &mut self.search, Focus::Task => &mut self.task_in, Focus::City => &mut self.city_in, Focus::Note => &mut self.note_in, Focus::Tr => &mut self.tr_in } }
+    pub fn paste(&mut self, s: &str) { if self.focus == Focus::Tr { let s: String = s.chars().take(5000).collect(); self.tr_in.push_str(&s); self.tr_edited(); return } let s: String = s.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()).take(if self.focus == Focus::Code { 400 } else { 200 }).collect(); self.field().push_str(&s); self.typed(); }
+    fn field(&mut self) -> &mut String { match self.focus { Focus::Search => &mut self.search, Focus::Task => &mut self.task_in, Focus::City => &mut self.city_in, Focus::Note => &mut self.note_in, Focus::Tr => &mut self.tr_in, Focus::Name => &mut self.name_in, Focus::Code => &mut self.code_in } }
     fn typed(&mut self) { if self.focus == Focus::Search { self.sel = 0; self.scroll = (0., 0.); self.refilter(); let (w, h) = self.target(); self.w.set(w, 0.32, 0.80); self.h.set(h, 0.34, 0.76); } self.busy = true; }
     fn cmd(&self, c: media::Cmd) { if let Some(m) = &self.l.media { let _ = m.send(c); } }
     fn aud(&self, c: audio::Cmd) { if let Some(m) = &self.l.audio { let _ = m.send(c); } }
@@ -398,13 +405,15 @@ impl App {
             match k {
                 0x1B => if self.tr.is_some() { self.set_open(false) } else if self.day.is_some() { self.close_day() } else if self.focus != Focus::Search { self.focus = Focus::Search } else if !self.search.is_empty() { self.search.clear(); self.typed() } else { self.set_open(false) },
                 0x09 if self.tr.is_some() => {}
-                0x09 => { let t = [Tab::Home, Tab::Desk, Tab::Shelf, Tab::Tools, Tab::Set]; let i = t.iter().position(|x| *x == self.tab).unwrap(); self.go(t[(i + 1) % 5]); }
+                0x09 => { let t = [Tab::Home, Tab::Desk, Tab::Shelf, Tab::Tools, Tab::Friends, Tab::Set]; let i = t.iter().position(|x| *x == self.tab).unwrap(); self.go(t[(i + 1) % 6]); }
                 0x0D => match self.focus {
                     Focus::Search => if let Some(i) = self.results.get(self.sel).cloned() { self.launch(i) },
                     Focus::Task => { let t = self.task_in.trim().to_string(); if !t.is_empty() { self.cfg.tasks.insert(0, (t, false)); self.task_in.clear(); self.acts.push(Act::Save); } }
                     Focus::City => self.set_city(),
                     Focus::Note => self.add_note(),
                     Focus::Tr => self.tr_go(),
+                    Focus::Name => self.name_done(),
+                    Focus::Code => self.code_go(),
                 },
                 0x27 => self.sel = (self.sel + 1).min(self.results.len().saturating_sub(1)),
                 0x25 => self.sel = self.sel.saturating_sub(1),
@@ -458,6 +467,194 @@ impl App {
             self.cfg.keys[a] = b;
         }
         self.busy = true;
+    }
+    // ---------- friends ----------
+    fn p2p_up(&mut self) { if !self.p2p_on { self.p2p_on = true; self.acts.push(Act::P2p(crate::p2p::Cmd::Start)); } }
+    fn name_done(&mut self) {
+        let n: String = self.name_in.trim().chars().take(40).collect();
+        if !n.is_empty() { self.me = n.clone(); self.acts.push(Act::P2p(crate::p2p::Cmd::Rename(n))); }
+        self.naming = false; self.focus = Focus::Search; self.busy = true;
+    }
+    fn code_go(&mut self) {
+        let c = self.code_in.trim().to_string();
+        if c.is_empty() { return }
+        self.p2p_up(); self.acts.push(Act::P2p(crate::p2p::Cmd::Join(c))); self.code_in.clear(); self.focus = Focus::Search; self.busy = true;
+    }
+    /// Files dropped on "Другу": the tab opens and asks to whom.
+    pub fn p2p_pick(&mut self, f: Vec<String>) { self.fr_send = f; self.set_open(true); self.go(Tab::Friends); self.busy = true; }
+    /// Files dropped on a friend's row in the open tab (or a row clicked while files wait).
+    pub fn friend_at(&self, m: (f32, f32)) -> Option<String> {
+        let (w, _) = (760., 0.);
+        let x0 = WW / 2. - w / 2. + 9. + 384.;
+        let y0 = TOP + 9. + 62. + 46.;
+        if self.tab != Tab::Friends || !self.open || m.0 < x0 || m.0 > x0 + 340. { return None }
+        let i = ((m.1 - y0) / 44.).floor();
+        if i < 0. { return None }
+        self.friends.get(i as usize).map(|f| f.0.clone())
+    }
+    pub fn mouse(&self) -> (f32, f32) { self.inp.m }
+    pub fn p2p_send(&mut self, id: String, f: Vec<String>) { if !f.is_empty() { self.acts.push(Act::P2p(crate::p2p::Cmd::Send(id, f))); } self.fr_send.clear(); self.busy = true; }
+    fn p2p_event(&mut self, e: crate::p2p::PEv) {
+        use crate::p2p::PEv;
+        match e {
+            PEv::Me(n, set) => { self.me = n.clone(); if !set { self.naming = true; self.name_in = n; } }
+            PEv::Friends(f) => { self.friends = f; if !self.friends.is_empty() { self.p2p_on = true; } }
+            PEv::Code(c) => { self.fr_code = Some(c.clone()); self.acts.push(Act::Copy(c)); self.toast(Toast::Info(icons::COPY, "Код скопирован — отправь его другу".into()), 3.5); }
+            PEv::Request(k, who) => { self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
+            PEv::Offer(fid, who, file, size) => { self.asks.push(Ask { kind: 1, key: String::new(), fid, who, what: format!("{file} · {}", human(size)) }); self.toast = None; }
+            PEv::Poke(who, k) => { self.poke_t = 1.; self.toast(Toast::Poke(who, k), 3.5); }
+            PEv::Prog(fid, title, p, _in) => {
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
+                else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, thumb: None, bmp: None }); }
+            }
+            PEv::Sent(fid, _) => { self.jobs.retain(|j| j.id != fid); }
+            PEv::Got(fid, path) => {
+                self.jobs.retain(|j| j.id != fid);
+                if !path.is_empty() {
+                    let t = std::path::Path::new(&path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.acts.push(Act::ToBox(path.clone()));
+                    self.saved_lbl = "Получено"; self.toast(Toast::Saved(t, path), 5.);
+                }
+            }
+            PEv::Info(s) => self.toast(Toast::Info(icons::USERS, s), 3.5),
+            PEv::Fail(s) => self.toast(Toast::DlFail(s), 4.),
+        }
+        self.busy = true;
+    }
+    /// A yes or no to the first question in the pill.
+    fn ask_answer(&mut self, yes: bool) {
+        if self.asks.is_empty() { return }
+        let a = self.asks.remove(0);
+        self.acts.push(Act::P2p(if a.kind == 0 { crate::p2p::Cmd::Answer(a.key, yes) } else { crate::p2p::Cmd::Take(a.fid, yes) }));
+        self.busy = true;
+    }
+    fn askpill(&mut self, rc: R) {
+        let Some(a) = self.asks.first() else { return };
+        let (who, what, kind) = (a.who.clone(), a.what.clone(), a.kind);
+        let cy = rc.cy();
+        self.avatar(&who, rc.x + 22., cy, 13.);
+        let ww = self.g.width(&who, F::Semi, 13.5);
+        let tx = rc.x + 44.;
+        let right = rc.right() - 92.;
+        self.g.text(&who, r(tx, rc.y, ww.min(right - tx) + 4., rc.h), F::Semi, 13.5, T1, Al::L);
+        let lead = if kind == 1 { format!("кидает {what}") } else { what };
+        self.g.text(&lead, r(tx + ww + 8., rc.y, (right - tx - ww - 8.).max(0.), rc.h), F::Reg, 12.5, T2, Al::L);
+        let (yx, nx) = (rc.right() - 62., rc.right() - 24.);
+        let m = self.inp.m; let over = |x: f32| self.inp.inside && (m.0 - x).abs() < 16. && (m.1 - cy).abs() < 16.;
+        self.g.circle(yx, cy, 14., rgb(0x34C759).a(if over(yx) { 0.42 } else { 0.24 })); self.g.icon(icons::CHECK, yx, cy, 15., rgb(0x34C759), 2.4, false);
+        self.g.circle(nx, cy, 14., white(if over(nx) { 0.22 } else { 0.12 })); self.g.icon(icons::X, nx, cy, 14., T1, 2.2, false);
+        if self.asks.len() > 1 { self.g.text(&format!("+{}", self.asks.len() - 1), r(rc.right() - 130., rc.y, 30., rc.h), F::Med, 11.5, T2, Al::R); }
+    }
+    /// A round avatar: the first letter on a colour of its own for each name.
+    fn avatar(&mut self, name: &str, cx: f32, cy: f32, rad: f32) {
+        let h = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+        let cols = [0x64D2FF, 0xFF9F0A, 0x30D158, 0xBF5AF2, 0xFF375F, 0xFFD60A, 0x5E5CE6, 0x66D4CF];
+        let c = rgb(cols[(h % 8) as usize]);
+        self.g.circle(cx, cy, rad, c.a(0.85));
+        let l: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        self.g.text(&l, r(cx - rad, cy - rad, rad * 2., rad * 2.), F::Semi, rad * 0.95, rgb(0x15161A), Al::C);
+    }
+    fn friendst(&mut self, b: R) {
+        let blue = rgb(0x64D2FF);
+        // me: name, invite code, a code from a friend
+        let l = r(b.x, b.y, 372., b.h); self.tile(l);
+        self.avatar(&self.me.clone(), l.x + 38., l.y + 38., 22.);
+        if self.naming || self.focus == Focus::Name {
+            self.g.text("Как тебя называть?", r(l.x + 72., l.y + 10., 280., 20.), F::Med, 12.5, T2, Al::L);
+            self.input("nm", r(l.x + 72., l.y + 30., 220., 32.), Focus::Name, "Имя для друзей", None);
+            let ok = r(l.x + 298., l.y + 30., 60., 32.); let h = self.hit(id("nmok", 0), ok);
+            self.g.rrect(ok, 16., blue.a(0.25 + 0.15 * h.h)); self.g.text("Готово", ok, F::Med, 12.5, T1, Al::C);
+            if h.click { self.name_done(); }
+            if self.focus != Focus::Name && !self.naming { self.naming = false; }
+        } else {
+            let nm = r(l.x + 72., l.y + 14., 280., 26.); let h = self.hit(id("nmed", 0), nm);
+            self.g.text(&self.me.clone(), nm, F::Semi, 17., T1, Al::L);
+            let w = self.g.width(&self.me.clone(), F::Semi, 17.);
+            self.g.icon(icons::PENCIL, nm.x + w + 14., nm.cy(), 13., T2.a(0.5 + 0.5 * h.h), 1.8, false);
+            self.g.text("это имя видят друзья", r(l.x + 72., l.y + 40., 280., 18.), F::Reg, 12., T2, Al::L);
+            if h.click { self.name_in = self.me.clone(); self.naming = true; self.focus = Focus::Name; }
+        }
+        let y = l.y + 82.;
+        self.g.text("Пригласить друга", r(l.x + 18., y, 300., 20.), F::Semi, 13.5, T1, Al::L);
+        self.g.text("Код живёт 10 минут — отправь его другу.", r(l.x + 18., y + 20., 340., 34.), F::Reg, 12., T2, Al::L);
+        let bt = r(l.x + 18., y + 58., 150., 34.); let h = self.hit(id("inv", 0), bt);
+        self.g.rrect(bt, 17., blue.a(0.25 + 0.15 * h.h)); self.g.icon(icons::USER_PLUS, bt.x + 22., bt.cy(), 15., T1, 1.8, false);
+        self.g.text(if self.fr_code.is_some() { "Новый код" } else { "Создать код" }, r(bt.x + 38., bt.y, bt.w - 44., bt.h), F::Med, 13., T1, Al::L);
+        if h.click { self.p2p_up(); self.acts.push(Act::P2p(crate::p2p::Cmd::Invite)); }
+        if let Some(c) = self.fr_code.clone() {
+            let cb = r(bt.right() + 10., bt.y, l.right() - bt.right() - 28., 34.); let h = self.hit(id("cpy", 0), cb);
+            self.g.rrect(cb, 17., white(0.10 + 0.06 * h.h)); self.g.icon(icons::COPY, cb.x + 20., cb.cy(), 14., T1, 1.8, false);
+            self.g.text("Скопировать ещё раз", r(cb.x + 34., cb.y, cb.w - 40., cb.h), F::Med, 12.5, T1, Al::L);
+            if h.click { self.acts.push(Act::Copy(c.clone())); self.toast(Toast::Info(icons::COPY, "Код скопирован".into()), 2.); }
+            let short: String = c.chars().take(46).collect();
+            self.g.text(&format!("{short}…"), r(l.x + 18., y + 98., 340., 18.), F::Reg, 11., T3, Al::L);
+        }
+        let y = l.y + 228.;
+        self.g.text("Есть код от друга?", r(l.x + 18., y, 300., 20.), F::Semi, 13.5, T1, Al::L);
+        self.input("code", r(l.x + 18., y + 28., 250., 34.), Focus::Code, "Вставь код CAPSULE-…", None);
+        let ad = r(l.x + 276., y + 28., 78., 34.); let h = self.hit(id("join", 0), ad);
+        self.g.rrect(ad, 17., blue.a(0.25 + 0.15 * h.h)); self.g.text("Добавить", ad, F::Med, 12.5, T1, Al::C);
+        if h.click { self.code_go(); }
+        self.g.text("Ctrl + V — вставить. Друг увидит запрос и примет его.", r(l.x + 18., y + 68., 340., 18.), F::Reg, 11.5, T3, Al::L);
+        // friends
+        let rt = r(b.x + 384., b.y, 340., b.h); self.tile(rt);
+        let n = self.friends.len();
+        if self.fr_send.is_empty() {
+            self.g.text("Друзья", r(rt.x + 18., rt.y + 12., 200., 24.), F::Semi, 15., T1, Al::L);
+            if n > 0 { self.g.text(&format!("{n}"), r(rt.right() - 60., rt.y + 12., 42., 24.), F::Med, 13., T2, Al::R); }
+        } else {
+            let f0 = std::path::Path::new(&self.fr_send[0]).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let t = if self.fr_send.len() > 1 { format!("Кому отправить {f0} и ещё {}?", self.fr_send.len() - 1) } else { format!("Кому отправить {f0}?") };
+            self.g.text(&t, r(rt.x + 18., rt.y + 12., rt.w - 64., 24.), F::Semi, 13., blue, Al::L);
+            let xb = r(rt.right() - 40., rt.y + 10., 28., 28.); let h = self.hit(id("frx", 0), xb);
+            self.g.circle(xb.cx(), xb.cy(), 13., white(0.10 + 0.1 * h.h)); self.g.icon(icons::X, xb.cx(), xb.cy(), 13., T1, 2., false);
+            if h.click { self.fr_send.clear(); }
+        }
+        let y0 = rt.y + 46.;
+        if n == 0 {
+            self.g.icon(icons::USERS, rt.cx(), y0 + 90., 34., T3, 1.6, false);
+            self.g.text("Пока никого", r(rt.x, y0 + 120., rt.w, 22.), F::Med, 14., T2, Al::C);
+            self.g.text("Создай код слева и отправь его другу.\nКогда он его вставит — примешь запрос.", r(rt.x + 20., y0 + 146., rt.w - 40., 40.), F::Reg, 12., T3, Al::C);
+        }
+        let drop_over = self.dropping;
+        let kinds = [icons::HAND, icons::HEART, icons::FLAME, icons::THUMBS_UP];
+        let mut act: Option<(usize, u8)> = None;
+        for (i, (fid, name)) in self.friends.clone().into_iter().enumerate().take(7) {
+            let row = r(rt.x + 8., y0 + i as f32 * 44., rt.w - 16., 40.);
+            let h = self.hit(id("fr", i), row);
+            let hot = h.over && (drop_over || !self.fr_send.is_empty());
+            self.g.rrect(row, 14., if hot { blue.a(0.22) } else { white(0.05 * h.h) });
+            self.avatar(&name, row.x + 22., row.cy(), 14.);
+            self.g.text(&name, r(row.x + 44., row.y, 110., row.h), F::Med, 13.5, T1, Al::L);
+            if !self.fr_send.is_empty() { if h.click { act = Some((i, 9)); } continue }
+            if self.fr_rm.as_deref() == Some(fid.as_str()) {
+                // removing asks once more, right in the row
+                let y = r(row.right() - 168., row.cy() - 14., 92., 28.); let hy = self.hit(id("rmy", i), y);
+                self.g.rrect(y, 14., rgb(0xFF453A).a(0.25 + 0.2 * hy.h)); self.g.text("Удалить", y, F::Med, 12., rgb(0xFF6961), Al::C);
+                let nb = r(row.right() - 70., row.cy() - 14., 62., 28.); let hn = self.hit(id("rmn", i), nb);
+                self.g.rrect(nb, 14., white(0.08 + 0.08 * hn.h)); self.g.text("Нет", nb, F::Med, 12., T1, Al::C);
+                if hy.click { act = Some((i, 8)); self.fr_rm = None; } if hn.click { self.fr_rm = None; }
+                continue
+            }
+            for (k, ic) in kinds.iter().enumerate() {
+                let c = r(row.right() - 168. + k as f32 * 34., row.cy() - 14., 28., 28.); let hk = self.hit(id("pk", i * 8 + k), c);
+                self.g.circle(c.cx(), c.cy(), 14., white(0.06 + 0.12 * hk.h)); self.g.icon(*ic, c.cx(), c.cy(), 14., T1.a(0.6 + 0.4 * hk.h), 1.8, false);
+                if hk.click { act = Some((i, k as u8)); }
+            }
+            let d = r(row.right() - 30., row.cy() - 14., 28., 28.); let hd = self.hit(id("frd", i), d);
+            self.g.icon(icons::TRASH_2, d.cx(), d.cy(), 13., if hd.h > 0.5 { rgb(0xFF453A) } else { T3 }, 1.8, false);
+            if hd.click { self.fr_rm = Some(fid.clone()); }
+        }
+        if n > 7 { self.g.text(&format!("и ещё {}", n - 7), r(rt.x, rt.bottom() - 44., rt.w, 18.), F::Reg, 12., T3, Al::C); }
+        if n > 0 { self.g.text(if self.fr_send.is_empty() { "Перетащи файл на друга — он отправится ему" } else { "Нажми на друга" }, r(rt.x + 12., rt.bottom() - 26., rt.w - 24., 18.), F::Reg, 11., T3, Al::C); }
+        if let Some((i, k)) = act {
+            let fid = self.friends[i].0.clone();
+            match k {
+                9 => { let f = std::mem::take(&mut self.fr_send); self.p2p_send(fid, f); }
+                8 => self.acts.push(Act::P2p(crate::p2p::Cmd::Remove(fid))),
+                k => self.acts.push(Act::P2p(crate::p2p::Cmd::Poke(fid, k))),
+            }
+        }
     }
     /// Ctrl + Alt held: the shortcuts of `name`, three columns, the tallest decides the height.
     pub fn cheat_open(&mut self, name: String, groups: crate::cheat::Groups) {
@@ -640,14 +837,21 @@ impl App {
     /// Self-check: pictures held over the closed capsule, the pointer over one zone.
     pub fn demo_drop(&mut self, pics: bool, zone: usize) {
         self.dropping = true; self.drop_pics = pics;
-        let (w, h) = self.target();
-        self.inp.m = (WW / 2. - w / 2. + w * (zone as f32 + 0.5) / if pics { 3. } else { 2. }, h / 2.);
+        let (w, h) = self.target(); let n = self.zones().len() as f32;
+        self.inp.m = (WW / 2. - w / 2. + w * (zone as f32 + 0.5) / n, h / 2.);
     }
     pub fn demo_nobg(&mut self, px: Option<(u32, u32, Vec<u8>)>) {
         self.dl_seq += 1;
         self.jobs.push(Job { id: self.dl_seq, title: "IMG_2041.jpg".into(), kind: crate::dl::Kind::NoBg, p: 0.35, st: 1, thumb: px, bmp: None });
     }
     pub fn demo_saved(&mut self, lbl: &'static str) { self.saved_lbl = lbl; }
+    pub fn demo_friends(&mut self, code: bool) {
+        self.me = "Хасан".into(); self.naming = false;
+        self.friends = vec![("a".into(), "Ваня".into()), ("b".into(), "Мама".into()), ("c".into(), "Amélie".into())];
+        self.fr_code = if code { Some("CAPSULE-AGVRUN-SLLINV-5WPFUK-JYRCMW-IS63EN-EFV43R-HNLZZC-OGLRZI-IUE5TY".into()) } else { None };
+    }
+    pub fn demo_ask(&mut self, kind: u8) { self.asks.clear(); self.asks.push(Ask { kind, key: "a".into(), fid: 1, who: "Ваня".into(), what: if kind == 0 { "хочет в друзья".into() } else { "clip.mp4 · 14 МБ".into() } }); }
+    pub fn demo_naming(&mut self) { self.friends.clear(); self.naming = true; self.name_in = "Admin".into(); self.focus = Focus::Name; }
     /// Self-check: a made-up download, its picture included.
     pub fn demo_dl(&mut self, title: &str, p: f32, st: u8, px: Option<(u32, u32, Vec<u8>)>) {
         self.dl_seq += 1;
@@ -732,7 +936,7 @@ impl App {
         self.g.rrect(a, a.h / 2., white(0.09 + 0.04 * h.h + if on && f != Focus::Search { 0.05 } else { 0. }));
         let mut x = a.x + 14.;
         if let Some(i) = ic { self.g.icon(i, a.x + 18., a.cy(), 15., T2, 1.8, false); x += 18.; }
-        let s = match f { Focus::Search => self.search.clone(), Focus::Task => self.task_in.clone(), Focus::City => self.city_in.clone(), Focus::Note => self.note_in.clone(), Focus::Tr => self.tr_in.clone() };
+        let s = match f { Focus::Search => self.search.clone(), Focus::Task => self.task_in.clone(), Focus::City => self.city_in.clone(), Focus::Note => self.note_in.clone(), Focus::Tr => self.tr_in.clone(), Focus::Name => self.name_in.clone(), Focus::Code => self.code_in.clone() };
         let w = a.right() - x - 12.;
         if s.is_empty() { self.g.text(hint, r(x, a.y, w, a.h), F::Reg, 13., T3, Al::L); }
         let tw = self.g.width(&s, F::Reg, 13.);
@@ -816,7 +1020,7 @@ impl App {
         self.live = !self.open && ca > 0.5;
         if ca > 0. { self.compact(rc, ca); }
         if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rc, sm(0.35, 0.95, o)); }
-        if !((self.tr.is_some() || self.dl.is_some() || self.cheat.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none() { self.shared_art(rc, o, ca); }
+        if !((self.tr.is_some() || self.dl.is_some() || self.cheat.is_some()) && o > 0.05) && self.jobs.is_empty() && self.prep.is_none() && self.voice.is_none() && self.asks.is_empty() { self.shared_art(rc, o, ca); }
         self.g.unclip();
         if bt > 0.3 {
             self.g.op = sm(0.4, 0.9, bt) * ca;
@@ -832,13 +1036,17 @@ impl App {
         if !self.open && self.inp.release && self.inp.own && self.active == 0 && self.inp.inside {
             let saved = if let (Toast::Saved(_, p), true) = (&self.toast_last, self.toast_on()) { Some(p.clone()) } else { None };
             let rc = self.rect();
-            let cancel = !self.toast_on() && !self.jobs.is_empty() && self.inp.m.0 > rc.right() - 44.;
+            let ask = !self.toast_on() && !self.asks.is_empty() && self.inp.m.0 > rc.right() - 84.;
+            let yes = self.inp.m.0 < rc.right() - 43.;
+            let cancel = !ask && !self.toast_on() && self.asks.is_empty() && !self.jobs.is_empty() && self.jobs[0].kind != crate::dl::Kind::P2p && self.inp.m.0 > rc.right() - 44.;
             let note = matches!(self.toast_last, Toast::Note(_)) && self.toast_on();
             let tip = matches!(self.toast_last, Toast::Tip(_)) && self.toast_on();
             let upd = matches!(self.toast_last, Toast::Update(_)) && self.toast_on();
             if self.toast_last == Toast::TimerDone && self.toast_on() { self.toast = None; }
             // a finished download shows its file; the cross on a running one stops it
-            if let Some(p) = saved { self.acts.push(Act::Reveal(p)); self.toast = None; }
+            if ask { self.ask_answer(yes); }
+            else if !self.asks.is_empty() && !self.toast_on() { self.set_open(true); self.go(Tab::Friends); }
+            else if let Some(p) = saved { self.acts.push(Act::Reveal(p)); self.toast = None; }
             else if cancel { let j = &self.jobs[0]; self.acts.push(if j.kind == crate::dl::Kind::NoBg { Act::BgCancel(j.id) } else { Act::DlCancel(j.id) }); }
             else if tip { self.tour_next(); } else { self.set_open(true); }
             if upd && self.open { self.toast = None; self.go(Tab::Set); }
@@ -877,6 +1085,9 @@ impl App {
         if let Some(v) = self.voice {
             self.g.op = base;
             self.voicepill(rc, v);
+        } else if !self.asks.is_empty() && !self.toast_on() {
+            self.g.op = base;
+            self.askpill(rc);
         } else if !self.jobs.is_empty() || self.prep.is_some() {
             self.g.op = base;
             self.jobpill(rc);
@@ -912,11 +1123,12 @@ impl App {
         }
         if dr > 0.2 {
             self.g.op = a * sm(0.3, 1., dr);
-            let mut zs = vec![(icons::HOUSE, "На главную", "в панель ярлыков"), (icons::INBOX, "На полку", "ссылка останется там")];
-            if self.drop_pics { zs.push((icons::WAND_SPARKLES, "Убрать фон", "PNG рядом с картинкой")); }
-            let k = zs.len() as f32; let w = (rc.w - 10. - 10. * k) / k; let z = self.drop_zone();
-            for (i, (ic, t, s)) in zs.into_iter().enumerate() {
-                let on = z == i;
+            let all = [(icons::HOUSE, "На главную", "в панель ярлыков"), (icons::INBOX, "На полку", "ссылка останется там"), (icons::WAND_SPARKLES, "Убрать фон", "PNG рядом с картинкой"), (icons::SEND, "Другу", "выберешь, кому")];
+            let kinds = self.zones();
+            let k = kinds.len() as f32; let w = (rc.w - 10. - 10. * k) / k; let z = self.drop_zone();
+            for (i, &kd) in kinds.iter().enumerate() {
+                let (ic, t, s) = all[kd];
+                let on = z == kd;
                 let a = r(rc.x + 10. + (w + 10.) * i as f32, rc.y + 10., w, rc.h - 20.);
                 let k = self.ease(id("dz", i), if on { 1. } else { 0. }, 18.);
                 self.g.rrect(a, 22., rgb(0x64D2FF).a(0.05 + 0.20 * k)); self.g.rline(a, 22., mixc(white(0.10), rgb(0x64D2FF).a(0.9), k), 1.5);
@@ -958,6 +1170,17 @@ impl App {
                     self.g.text(&s, r(tx + 14. + w, rc.y, rc.right() - tx - w - 32., rc.h), F::Med, 13.5, T1, Al::L);
                 }
                 Toast::Info(ic, s) => { self.g.icon(ic, ix, cy, 18., rgb(0x64D2FF), 1.8, false); self.g.text(&s, full, F::Med, 13.5, T1, Al::L); }
+                Toast::Poke(who, k) => {
+                    // the icon jumps for a moment, like a tap on the shoulder
+                    self.poke_t = (self.poke_t - 0.025).max(0.); if self.poke_t > 0. { self.busy = true; }
+                    let j = (self.poke_t * 18.).sin() * self.poke_t;
+                    let (ic, c, t) = [(icons::HAND, rgb(0xFFD60A), "машет тебе"), (icons::HEART, rgb(0xFF375F), "шлёт сердечко"), (icons::FLAME, rgb(0xFF9F0A), "говорит: огонь!"), (icons::THUMBS_UP, rgb(0x30D158), "показывает класс")][k.min(3) as usize];
+                    self.g.circle(ix, cy, 14. + 3. * j.abs(), c.a(0.22));
+                    self.g.icon(ic, ix, cy - 4. * j, 17. * (1. + 0.25 * j.abs()), c, 2., false);
+                    let w = self.g.width(&who, F::Semi, 13.5);
+                    self.g.text(&who, r(tx + 6., rc.y, w + 4., rc.h), F::Semi, 13.5, T1, Al::L);
+                    self.g.text(t, r(tx + 14. + w, rc.y, rc.right() - tx - w - 30., rc.h), F::Reg, 13., T2, Al::L);
+                }
                 Toast::Saved(t, _) => {
                     self.g.circle(ix, cy, 12., rgb(0x34C759).a(0.2)); self.g.icon(icons::CHECK, ix, cy, 14., rgb(0x34C759), 2.4, false);
                     let w = self.g.width(self.saved_lbl, F::Semi, 13.5);
@@ -1021,7 +1244,7 @@ impl App {
         self.g.op = a * tt;
         self.g.xf(k, cx, top, (1. - tt) * 26. * self.dir, 0.);
         if !self.search.is_empty() { self.found(body) } else {
-            match self.tab { Tab::Home => self.home(body), Tab::Desk => self.deskt(body), Tab::Shelf => self.shelf(body), Tab::Tools => self.tools(body), Tab::Set => self.settings(body) }
+            match self.tab { Tab::Home => self.home(body), Tab::Desk => self.deskt(body), Tab::Shelf => self.shelf(body), Tab::Tools => self.tools(body), Tab::Friends => self.friendst(body), Tab::Set => self.settings(body) }
         }
         self.g.xf(1., 0., 0., 0., 0.);
         self.g.op = 1.;
@@ -1081,7 +1304,7 @@ impl App {
         if let Some(t) = &mut self.tr { if (t.h - total).abs() > 0.5 { t.h = total; self.busy = true; } }
     }
     fn header(&mut self, x0: f32, y0: f32) {
-        let tabs = [(Tab::Home, icons::HOUSE, "Главная"), (Tab::Desk, icons::LAYOUT_GRID, "Рабочий стол"), (Tab::Shelf, icons::INBOX, "Полка"), (Tab::Tools, icons::TIMER, "Инструменты"), (Tab::Set, icons::SETTINGS, "Настройки")];
+        let tabs = [(Tab::Home, icons::HOUSE, "Главная"), (Tab::Desk, icons::LAYOUT_GRID, "Рабочий стол"), (Tab::Shelf, icons::INBOX, "Полка"), (Tab::Tools, icons::TIMER, "Инструменты"), (Tab::Friends, icons::USERS, "Друзья"), (Tab::Set, icons::SETTINGS, "Настройки")];
         let mut x = x0 + 18.;
         for (i, (t, ic, n)) in tabs.into_iter().enumerate() {
             let on = self.tab == t && self.search.is_empty();
@@ -1102,7 +1325,9 @@ impl App {
         let rx = x0 + 742. - 190. - 14.;
         let w = self.g.width(&t, F::Semi, 14.5);
         self.g.text(&t, r(rx - w - 2., y0 + 14., w + 2., 34.), F::Semi, 14.5, T1, Al::R);
-        self.g.text(&d, r(rx - w - 10. - 130., y0 + 14., 130., 34.), F::Reg, 12.5, T2, Al::R);
+        // the date gives way when the tabs need the room
+        let dw = (rx - w - 10. - x - 6.).min(130.);
+        if dw > 60. { self.g.text(&d, r(rx - w - 10. - dw, y0 + 14., dw, 34.), F::Reg, 12.5, T2, Al::R); }
     }
 
     fn home(&mut self, b: R) {
@@ -1404,9 +1629,14 @@ impl App {
 
     // ---------- drag and drop ----------
     /// Which half of the drop area the pointer is over: 0 home panel, 1 shelf.
+    /// The zones offered while files are held over the closed capsule: 0 home, 1 shelf, 2 background, 3 a friend.
+    fn zones(&self) -> Vec<usize> { let mut v = vec![0, 1]; if self.drop_pics { v.push(2); } if !self.friends.is_empty() { v.push(3); } v }
+    /// Which zone (by kind, as in `zones`) is under the pointer.
     pub fn drop_zone(&self) -> usize {
-        if self.drop_pics && !self.open { let rc = self.rect(); return (((self.inp.m.0 - rc.x) / (rc.w / 3.)).floor().clamp(0., 2.)) as usize }
-        if self.inp.m.0 < WW / 2. { 0 } else { 1 }
+        let z = self.zones();
+        if self.open { return if self.inp.m.0 < WW / 2. { 0 } else { 1 } }
+        let rc = self.rect();
+        z[(((self.inp.m.0 - rc.x) / (rc.w / z.len() as f32)).floor().clamp(0., z.len() as f32 - 1.)) as usize]
     }
     /// Pictures dropped on "Убрать фон": each becomes a job in the pill, like a download.
     pub fn no_bg(&mut self, f: Vec<String>) {
@@ -1722,11 +1952,9 @@ impl App {
             let t = if on { "нажми клавиши…".to_string() } else { crate::keys::label(self.cfg.keys[i]) };
             self.g.text(&t, kr.inset(4.), F::Med, 11.5, if on { blue } else { T1 }, Al::C);
             let name = if on { if crate::keys::is_hold(i) { "зажми и отпусти · Esc — отмена" } else { "Esc — отмена · ⌫ — выключить" } } else { crate::keys::NAMES[i] };
-            self.g.text(name, r(k.x + 132., y, if i >= 3 { 134. } else { 196. }, 22.), F::Reg, 12., if on { blue } else { T2 }, Al::L);
+            self.g.text(name, r(k.x + 132., y, 196., 22.), F::Reg, 12., if on { blue } else { T2 }, Al::L);
             if h.click { let a = if on { None } else { Some(i) }; self.catching = a; self.acts.push(Act::CatchKey(a)); }
         }
-        let a = r(k.right() - 74., k.bottom() - 42., 60., 28.); let h = self.hit(id("quit", 0), a);
-        self.g.rrect(a, 14., rgb(0xFF453A).a(0.22 + 0.2 * h.h)); self.g.text("Выйти", a, F::Med, 12.5, rgb(0xFF8A80), Al::C); if h.click { self.acts.push(Act::Quit); }
         // updates
         let u = r(b.x, b.y + 353., 372., 54.); self.tile(u);
         let blue = rgb(0x64D2FF);

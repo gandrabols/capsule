@@ -109,6 +109,12 @@ pub fn run(a: &[String]) {
         p.set_open(false);
         p.voice = Some(0); for _ in 0..30 { crate::voice::LEVEL.store(0.35f32.to_bits(), std::sync::atomic::Ordering::Relaxed); } save(&mut p, "voice_listen");
         p.voice = Some(1); save(&mut p, "voice_busy"); p.voice = None;
+        p.set_open(false); p.demo_friends(true); p.set_open(true); p.go(Tab::Friends); p.acts.clear(); save(&mut p, "friends");
+        p.set_open(false); p.demo_naming(); p.set_open(true); p.go(Tab::Friends); p.demo_naming(); p.acts.clear(); save(&mut p, "friends_new");
+        p.set_open(false); p.demo_friends(false); p.demo_ask(0); save(&mut p, "ask_friend");
+        p.demo_ask(1); save(&mut p, "ask_file"); p.asks.clear();
+        p.toast(Toast::Poke("Ваня".into(), 1), 100.); save(&mut p, "poke"); p.toast = None;
+        p.demo_drop(true, 3); save(&mut p, "drop_friend");
         p.demo_drop(true, 2); save(&mut p, "drop_nobg");
         p.demo_drop(false, 1); save(&mut p, "drop_plain");
         p.dropping = false; p.drop_pics = false;

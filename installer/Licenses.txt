@@ -233,6 +233,8 @@ windows, windows-core, windows-numerics (MIT OR Apache-2.0) — Copyright (c) Mi
 serde_json, serde (MIT OR Apache-2.0) — Copyright (c) David Tolnay and contributors
 miniz_oxide (MIT OR Zlib OR Apache-2.0) — Copyright (c) Frommi, oyvindln and contributors
 
+iroh (MIT or Apache-2.0) — https://github.com/n0-computer/iroh
+tokio (MIT) — https://tokio.rs
 whisper.cpp (MIT) — https://github.com/ggml-org/whisper.cpp — carried inside Capsule for voice typing
 
 === Downloaded on first use, not included / Скачиваются при первом использовании, не входят в установщик ===

@@ -69,6 +69,9 @@ Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> for a second and the capsule shows the key
 ### Voice typing — hold the right <kbd>Ctrl</kbd>
 Hold the right <kbd>Ctrl</kbd>, speak, let go: the words are typed wherever the cursor is — a chat, a browser, Word. Russian, French, English and the other languages Whisper knows are recognised on your computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp); the language follows the keyboard layout of the program you type into (Russian layout — Russian); the large-v3-turbo model (about 550 MB) is downloaded once, the first time.
 
+### Friends — Capsule to Capsule
+In the **Friends** tab, create an invite code and send it to a friend (it works for 10 minutes); when they paste it, you accept, and you are friends — no accounts, no sign-up. Then send a wave, a heart, a flame or a thumbs-up, or drag files onto a friend (or onto **To a friend** while dragging over the capsule): they accept, and the file lands in their box. Built on [iroh](https://github.com/n0-computer/iroh): computers connect directly, end-to-end encrypted with their own keys; when routers keep them apart, the traffic goes through a relay that sees only encrypted data. Only friends can reach you at all.
+
 ### Your own keys
 Every Capsule key can be changed in Settings: click it and press the new keys (<kbd>Esc</kbd> keeps the old ones, <kbd>Backspace</kbd> turns it off).
 
@@ -134,6 +137,7 @@ No accounts, no ads, no analytics. Capsule only goes online for:
 | Updates | `api.github.com`, `github.com` | at start and twice a day |
 | Video downloads | the site of the link, `i.ytimg.com` for YouTube pictures; `github.com` for yt-dlp and FFmpeg | only when you download |
 | Voice typing | `huggingface.co`, once, for the speech model; what you say never leaves your computer | the first time only |
+| Friends | the friend's computer directly; n0.computer relay and address lookup to find each other (all encrypted end to end) | only when friends are used |
 | Background removal | `github.com`, once, for the model and ONNX Runtime; pictures never leave your computer | the first time only |
 
 Settings, notes and tasks stay in `%APPDATA%\Capsule` on your computer.

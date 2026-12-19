@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -33,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, dgrab: Option<(Instant, u8, u32, String, bool)>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -48,6 +48,8 @@ fn main() {
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
+    if a.get(1).map(|s| s == "--p2pbot").unwrap_or(false) { p2p::bot(&a[2]); return }
+    #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--typetest").unwrap_or(false) { std::thread::sleep(std::time::Duration::from_secs(2)); voice::type_text(&a[2]); return }
     // used by the uninstaller: nobody should be left with an empty desktop
     // 2.x put a dock in place of the Windows taskbar: give the taskbar back
@@ -55,7 +57,9 @@ fn main() {
     if a.get(1).map(|s| s == "--restore-icons").unwrap_or(false) { if Cfg::load().hid_icons && !desk::icons_visible() { desk::toggle_icons(); } return }
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let m = CreateMutexW(None, true, w!("Local\\OstrovSingleInstance"));
+        // (diag builds can run twice, each with its own folders, to test friends on one machine)
+        let name = if cfg!(feature = "diag") && std::env::var("CAP_MULTI").is_ok() { w!("Local\\OstrovTwin") } else { w!("Local\\OstrovSingleInstance") };
+        let m = CreateMutexW(None, true, name);
         if m.is_ok() && GetLastError() == ERROR_ALREADY_EXISTS {
             if let Ok(h) = FindWindowW(CLS, None) { let mut p = 0; GetWindowThreadProcessId(h, Some(&mut p)); let _ = AllowSetForegroundWindow(p); let _ = PostMessageW(Some(h), WM_SHOWUP, WPARAM(0), LPARAM(0)); }
             return;
@@ -115,7 +119,10 @@ unsafe fn run() -> Result<()> {
     let dl_tx = dl::start(bus.clone());
     let bg_tx = bg::start(bus.clone());
     let voice_tx = voice::start(bus.clone());
-    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    let p2p_tx = p2p::start(bus.clone());
+    // friends on file: listen for them from the start
+    if p2p::any() { let _ = p2p_tx.send(p2p::Cmd::Start); }
+    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, p2p_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
@@ -220,10 +227,17 @@ fn on_drop(e: desk::DropEv) {
         Leave => u.app.dropping = false,
         Pictures(b) => u.app.drop_pics = b && !own,
         Files(f) => {
+            // on a friend in the open "Друзья" tab: straight to them
+            if u.app.open && u.app.tab == Tab::Friends && !own {
+                u.app.dropping = false;
+                if let Some(id) = u.app.friend_at(u.app.mouse()) { u.app.p2p_send(id, f); } else if !f.is_empty() { u.app.p2p_pick(f); }
+                return
+            }
             let zone = if u.app.open { if u.app.tab == Tab::Home { 0 } else { 1 } } else { u.app.drop_zone() };
             u.app.dropping = false;
             let n = f.len();
             if zone == 2 { u.app.no_bg(f); }
+            else if zone == 3 && n > 0 { u.app.p2p_pick(f); }
             else if n == 0 { if !own { u.app.toast(Toast::Info(icons::X, "Сюда только файлы и папки".into()), 2.); } }
             else if zone == 0 {
                 u.add_dock(f);
@@ -558,6 +572,9 @@ impl Ui {
                     Act::Save => self.app.cfg.save(),
                     Act::Beep => { let _ = windows::Win32::Media::Audio::PlaySoundW(w!("Notification.Looping.Alarm2"), None, windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC); }
                     Act::CatchKey(a) => keys::catch(a),
+                    Act::P2p(c) => { let _ = self.p2p_tx.send(c); }
+                    // a file from a friend lands in the box, ready to be dragged anywhere
+                    Act::ToBox(p) => { self.stash.add(vec![p]); self.stash.restore(); self.st_busy = true; self.save_stash(); }
                     Act::Quit => { self.app.cfg.save(); PostQuitMessage(0); }
                 }
             }

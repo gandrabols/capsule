@@ -49,6 +49,8 @@ pub enum Ev {
     DlDone(u64, Result<String, String>),
     /// getting yt-dlp and FFmpeg ready the first time
     DlPrep(f32, String),
+    /// friends (p2p.rs)
+    P2p(crate::p2p::PEv),
     /// voice typing: 0 listening, 1 recognising
     Voice(u8),
     /// the words heard, or what went wrong (empty: nothing to say)
