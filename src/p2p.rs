@@ -77,7 +77,8 @@ type St = Arc<Mutex<State>>;
 
 fn home_override() -> Option<PathBuf> { if cfg!(feature = "diag") { std::env::var("CAP_HOME").ok().filter(|s| !s.is_empty()).map(PathBuf::from) } else { None } }
 fn dir() -> PathBuf { home_override().unwrap_or_else(|| PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME)) }
-fn inbox() -> PathBuf { home_override().map(|h| h.join("Inbox")).unwrap_or_else(|| PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME).join("Inbox")) }
+/// Files from friends go straight into Downloads (they also show in the box).
+fn inbox() -> PathBuf { home_override().map(|h| h.join("Inbox")).unwrap_or_else(crate::dl::downloads) }
 fn rnd64() -> u64 { let mut b = [0u8; 8]; random(&mut b); u64::from_le_bytes(b) }
 fn random(b: &mut [u8]) {
     use windows::Win32::Security::Cryptography::*;
@@ -514,7 +515,7 @@ async fn receive(st: &St, bus: &Bus, who: EndpointId, mut r: iroh::endpoint::Rec
     let Some((from, name, size, yes)) = st.lock().unwrap().inc.remove(&fid) else { return };
     if from != who || !yes { return }
     let d = inbox(); let _ = std::fs::create_dir_all(&d);
-    let part = d.join(format!("{fid:016x}.part"));
+    let part = d.join(format!("{name}.{fid:08x}.part"));
     let ok = async {
         let mut f = tokio::fs::File::create(&part).await.ok()?;
         let (mut done, mut last) = (0u64, Instant::now());

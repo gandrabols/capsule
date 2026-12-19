@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod lan; mod side; mod sfx; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod lan; mod sfx; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -33,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, lan_tx: std::sync::mpsc::Sender<lan::Cmd>, side: Option<side::Side>, dgrab: Option<(Instant, u8, u32, String, bool)>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, lan_tx: std::sync::mpsc::Sender<lan::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -53,8 +53,6 @@ fn main() {
     if a.get(1).map(|s| s == "--p2pbot").unwrap_or(false) { p2p::bot(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--lanbot").unwrap_or(false) { lan::bot(&a[2]); return }
-    #[cfg(feature = "diag")]
-    if a.get(1).map(|s| s == "--sidetest").unwrap_or(false) { side::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--sfx").unwrap_or(false) { sfx::dump(&a[2]); return }
     #[cfg(feature = "diag")]
@@ -134,7 +132,7 @@ unsafe fn run() -> Result<()> {
     let alias = format!("{} · ПК", std::env::var("COMPUTERNAME").unwrap_or("ПК".into()).to_lowercase().split('-').next().unwrap_or("ПК"));
     let lan_tx = lan::start(bus.clone(), alias.clone(), app.cfg.lan_mine.clone());
     app.lan_alias = alias;
-    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, p2p_tx, lan_tx, side: None, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, p2p_tx, lan_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
@@ -149,7 +147,6 @@ unsafe fn run() -> Result<()> {
     let _ = RegisterDragDrop(u.stash.hwnd, &sdt);
     let pdt: IDropTarget = stash::Probe { target: hit.0 as isize }.into();
     let _ = RegisterDragDrop(probe, &pdt);
-    u.side = side::Side::new(hit, s).ok();
     stash::watch(hit, s);
     keys::watch(hit);
     u.stash.tint = u.app.cfg.tint; u.stash.plain = u.app.cfg.visible;
@@ -356,6 +353,15 @@ impl Ui {
                 Nothing => return,
                 Changed => {}
                 Open(p) => desk::launch(&p, Some(self.bus.clone())),
+                // the files in the box to one of my devices nearby; they leave the box
+                Send(k, name, v) => {
+                    let n = v.len();
+                    let _ = self.lan_tx.send(lan::Cmd::Send(k, v.clone()));
+                    self.stash.remove(&v); self.save_stash(); self.st_busy = true;
+                    self.app.sfx(sfx::Sfx::Done);
+                    self.app.toast(Toast::Info(icons::SEND, if n == 1 { format!("Отправляю на «{name}»") } else { format!("Отправляю {n} на «{name}»") }), 2.5);
+                    self.dirty = true;
+                }
                 Move => { let _ = ReleaseCapture(); SendMessageW(self.stash.hwnd, WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0))); }
                 Drag(v) => {
                     let _ = ReleaseCapture();
@@ -397,6 +403,8 @@ impl Ui {
             self.st_busy = self.stash.frame(if dt > 0.1 { 1. / 60. } else { dt }, self.app.l.desk.as_ref());
         } else { self.st_last = Instant::now(); }
         if self.tick_at.elapsed().as_millis() >= 240 || self.app.next_wake() <= 6 { self.tick(); }
+        let devs: Vec<(String, String, bool)> = self.app.my_devices();
+        if devs != self.stash.devs { self.stash.devs = devs; self.st_busy = true; }
         self.edge();
         #[cfg(feature = "diag")] { static mut P: String = String::new(); let n = format!("reveal {} tucked {} open {} inside {} hid {} peek_h {:.0} yt {:.0} hit {:?}", self.app.reveal, self.app.tucked(), self.app.open, self.app.inp.inside, self.app.hidden, self.app.target_h(), self.app.target_y(), self.rect); unsafe { if P != n { diag(&n); P = n; } } }
         if !(self.dirty || self.app.animating()) { return self.st_busy }
@@ -413,44 +421,6 @@ impl Ui {
         self.acts();
         // the box may still be animating too
         self.app.animating() || self.dirty || self.st_busy
-    }
-    /// Screen edges: keep the strip and the glow up to date; after a second at the edge the files go.
-    fn side_poll(&mut self) {
-        let Some(sd) = self.side.as_mut() else { return };
-        let app = &self.app;
-        let moving = sd.poll(&|s| app.side_dev(s).is_some());
-        let due = sd.enter.is_some() && !sd.sent && sd.progress() >= 1.;
-        unsafe { if moving { SetTimer(Some(self.hit), 16, 30, None); } else { let _ = KillTimer(Some(self.hit), 16); } }
-        if due { self.side_send(); }
-    }
-    fn side_msg(&mut self, k: usize) {
-        match k {
-            9 => self.side_poll(),
-            1 => {
-                let Some(sd) = self.side.as_mut() else { return };
-                if let Some((_, name)) = self.app.side_dev(sd.at) {
-                    sd.entered();
-                    self.app.toast(Toast::Info(icons::SEND, format!("Держи секунду — улетит на «{name}»")), 1.6);
-                    unsafe { SetTimer(Some(self.hit), 16, 30, None); }
-                    self.dirty = true;
-                }
-            }
-            2 => { if let Some(sd) = self.side.as_mut() { if !sd.sent { sd.left(); self.app.toast = None; self.dirty = true; } } }
-            3 => { if self.side.as_ref().map(|s| s.enter.is_some() && !s.sent).unwrap_or(false) { self.side_send(); } }
-            _ => {}
-        }
-    }
-    fn side_send(&mut self) {
-        let Some(sd) = self.side.as_mut() else { return };
-        let f = side::files();
-        if let (false, Some((k, name))) = (f.is_empty(), self.app.side_dev(sd.at)) {
-            sd.done();
-            let n = f.len();
-            let _ = self.lan_tx.send(lan::Cmd::Send(k, f));
-            self.app.sfx(sfx::Sfx::Done);
-            self.app.toast(Toast::Info(icons::SEND, if n == 1 { format!("Летит на «{name}»") } else { format!("{n} файла летят на «{name}»") }), 2.5);
-            self.dirty = true;
-        }
     }
     /// Auto-hide: the pointer resting at the top edge calls the island, moving away sends it back.
     fn edge(&mut self) {
@@ -625,13 +595,6 @@ impl Ui {
                     Act::CatchKey(a) => keys::catch(a),
                     Act::P2p(c) => { let _ = self.p2p_tx.send(c); }
                     Act::Lan(c) => { let _ = self.lan_tx.send(c); }
-                    // the clipboard to a nearby device: copied files go as files, text as a message
-                    Act::LanClip(k) => {
-                        let f = clip_files(self.hit);
-                        if !f.is_empty() { let _ = self.lan_tx.send(lan::Cmd::Send(k, f)); }
-                        else if let Some(t) = clip_text(self.hit).filter(|t| !t.trim().is_empty()) { let _ = self.lan_tx.send(lan::Cmd::Text(k, t)); }
-                        else { self.app.toast(Toast::Info(icons::CLIPBOARD, "В буфере нет текста или файлов".into()), 2.5); self.dirty = true; }
-                    }
                     Act::Sfx(s) => sfx::play(s),
                     // a file from a friend lands in the box, ready to be dragged anywhere
                     Act::ToBox(p) => { self.stash.add(vec![p]); self.stash.restore(); self.st_busy = true; self.save_stash(); }
@@ -667,8 +630,6 @@ impl Ui {
                     #[cfg(feature = "diag")] diag(&format!("CC {hit} {s:?}"));
                     if hit { self.cc = None; self.app.tr_open(&s); self.acts(); self.dirty = true; } else { self.cc = Some((Instant::now(), s.clone())); }
                 }
-                // shared clipboard with my own Capsules nearby (password managers never got this far)
-                if self.app.cfg.clip_sync { let _ = self.lan_tx.send(lan::Cmd::Clip(s.clone())); }
                 self.app.clips.retain(|x| *x != s); self.app.clips.insert(0, s); self.app.clips.truncate(20); self.dirty |= self.app.open; } }
         }
     }
@@ -810,21 +771,6 @@ fn is_browser(h: HWND) -> bool {
         ["chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "browser.exe", "arc.exe", "zen.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "chromium.exe"].contains(&exe)
     }
 }
-/// Files copied in Explorer (Ctrl+C on files).
-fn clip_files(h: HWND) -> Vec<String> {
-    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
-    unsafe {
-        if IsClipboardFormatAvailable(15).is_err() || OpenClipboard(Some(h)).is_err() { return vec![] }
-        let mut v = vec![];
-        if let Ok(d) = GetClipboardData(15) {
-            let hd = HDROP(d.0);
-            let n = DragQueryFileW(hd, u32::MAX, None);
-            for i in 0..n.min(200) { let mut b = vec![0u16; 1024]; let k = DragQueryFileW(hd, i, Some(&mut b)); if k > 0 { v.push(String::from_utf16_lossy(&b[..k as usize])); } }
-        }
-        let _ = CloseClipboard();
-        v
-    }
-}
 fn clip_text(h: HWND) -> Option<String> {
     unsafe {
         if IsClipboardFormatAvailable(13).is_err() || OpenClipboard(Some(h)).is_err() { return None }
@@ -870,12 +816,10 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         let local = |u: &Ui, p: (i32, i32)| ((p.0 + u.rect.0 - u.vx) as f32 / u.scale, (p.1 + u.rect.1) as f32 / u.scale);
         match m {
             WM_WAKE => {}
-            WM_TIMER => { match w.0 { 16 => u.side_poll(), 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), 14 => u.cheat_show(), 15 => u.voice_go(), _ => u.tick_modal() } }
+            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), 14 => u.cheat_show(), 15 => u.voice_go(), _ => u.tick_modal() } }
             keys::WM_HOLD if w.0 >> 4 == keys::CHEAT => u.cheat_key(w.0 & 15 == 1),
             keys::WM_HOLD if w.0 >> 4 == keys::VOICE => u.voice_key(w.0 & 15),
             stash::WM_PROBE => u.probe_ok(),
-            // screen edges: 9 the pointer is near one, 1 a file arrived on the strip, 2 it left, 3 it was let go there
-            side::WM_SIDE => u.side_msg(w.0),
             WM_MOUSEMOVE => {
                 if !u.track { u.track = true; let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; let _ = TrackMouseEvent(&mut t); u.app.mouse_in(true); }
                 let p = local(u, pos(l)); if p != u.app.inp.m { u.app.inp.m = p; u.dirty = true; }
@@ -910,7 +854,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             keys::WM_CAUGHT => { u.app.key_caught(w.0 as u32); for (i, b) in u.app.cfg.keys.iter().enumerate() { keys::set(i, *b); } u.app.cfg.save(); u.dirty = true; }
             keys::WM_ACT | WM_SHOWUP => { u.app.hidden = false; let o = m == WM_SHOWUP || !u.app.open; u.app.set_open(o); u.acts(); u.dirty = true; }
             stash::WM_SHAKE => u.shake(),
-            stash::WM_BTNUP => { u.side_poll(); #[cfg(feature = "diag")] diag(&format!("btnup shown {} n {} over {}", u.stash.shown, u.stash.items.len(), u.stash.over)); if u.stash.shown && u.stash.items.is_empty() { u.stash.hide_at = Some(Instant::now() + std::time::Duration::from_millis(450)); } }
+            stash::WM_BTNUP => { #[cfg(feature = "diag")] diag(&format!("btnup shown {} n {} over {}", u.stash.shown, u.stash.items.len(), u.stash.over)); if u.stash.shown && u.stash.items.is_empty() { u.stash.hide_at = Some(Instant::now() + std::time::Duration::from_millis(450)); } }
             WM_CLIPBOARDUPDATE => { if GetClipboardSequenceNumber() != u.own_clip || u.own_clip == 0 { u.clipboard(); } }
             WM_DESK => { desk::watch_free(w, l); if let Some(d) = &u.app.l.desk { let _ = d.send(desk::Cmd::Refresh); } }
             WM_DISPLAYCHANGE | WM_DPICHANGED => { u.rebuild(); }

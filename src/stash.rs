@@ -37,12 +37,14 @@ fn sm(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0., 1.)
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Hit { None, Tile(usize), All, Close, Grid }
+enum Hit { None, Tile(usize), All, Close, Grid, Dev(usize) }
 
-pub enum Do { Nothing, Open(String), Drag(Vec<String>), Menu(Vec<String>, i32, i32), Move, Changed }
+pub enum Do { Nothing, Open(String), Drag(Vec<String>), Menu(Vec<String>, i32, i32), Move, Changed, Send(String, String, Vec<String>) }
 
 pub struct Stash {
     pub hwnd: HWND, g: Option<Gfx>, s: f32, pub items: Vec<String>, icons: HashMap<String, Option<ID2D1Bitmap1>>,
+    /// my devices nearby to send to: key, name, phone
+    pub devs: Vec<(String, String, bool)>,
     pub shown: bool, show: (f32, f32), sh2: (f32, f32), pulse: (f32, f32), last_n: usize, fill: f32, pub pos: (i32, i32), pub over: bool, m: (f32, f32), inside: bool, down: Option<(Hit, (f32, f32))>, pub sel: Vec<String>, anchor: usize, band: Option<((f32, f32), Vec<String>)>,
     scroll: f32, anim: HashMap<u64, f32>, back_at: Instant, pub hide_at: Option<Instant>, pub out: bool, pub self_drop: bool, pub tint: f32, pub plain: bool, t: f32,
 }
@@ -55,7 +57,7 @@ impl Stash {
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, w!("OstrovStash"), w!("Контейнер"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None).unwrap_or_default();
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            Stash { hwnd, g: None, s: 1., items, icons: HashMap::new(), shown: false, show: (0., 0.), sh2: (0., 0.), pulse: (0., 0.), last_n: 0, fill: 0., pos: pos.unwrap_or((-1, -1)), over: false, m: (0., 0.), inside: false, down: None, sel: vec![], anchor: 0, band: None,
+            Stash { hwnd, g: None, s: 1., items, icons: HashMap::new(), devs: vec![], shown: false, show: (0., 0.), sh2: (0., 0.), pulse: (0., 0.), last_n: 0, fill: 0., pos: pos.unwrap_or((-1, -1)), over: false, m: (0., 0.), inside: false, down: None, sel: vec![], anchor: 0, band: None,
                 scroll: 0., anim: HashMap::new(), back_at: Instant::now(), hide_at: None, out: false, self_drop: false, tint: 0.5, plain: false, t: 0. }
         }
     }
@@ -149,7 +151,14 @@ impl Stash {
         let (w, h) = (mix(40., base.w, ow) * (1. + p * 0.55), mix(40., base.h, oh) * (1. - p * 0.35));
         r(c.0 - w / 2., c.1 - h / 2., w, h)
     }
-    fn grid(&self) -> R { let c = r(M, M, CW, CH); r(c.x + 10., c.y + 48., c.w - 20., c.h - 48. - 52.) }
+    /// The row of my devices takes room above the button when there are any.
+    fn dev_h(&self) -> f32 { if self.devs.is_empty() { 0. } else { 60. } }
+    fn grid(&self) -> R { let c = r(M, M, CW, CH); r(c.x + 10., c.y + 48., c.w - 20., c.h - 48. - 52. - self.dev_h()) }
+    fn dev_btn(&self, i: usize) -> R {
+        let c = r(M, M, CW, CH); let n = self.devs.len().min(3) as f32;
+        let w = (c.w - 24. - 8. * (n - 1.)) / n;
+        r(c.x + 12. + i as f32 * (w + 8.), c.bottom() - 46. - 42., w, 34.)
+    }
     fn tile(&self, i: usize) -> R { let g = self.grid(); let cw = g.w / 3.; r(g.x + cw * (i % 3) as f32, g.y + 92. * (i / 3) as f32 - self.scroll, cw, 90.) }
     fn all_btn(&self) -> R { let c = r(M, M, CW, CH); r(c.x + 12., c.bottom() - 46., c.w - 24., 34.) }
     fn close_btn(&self) -> R { let c = r(M, M, CW, CH); r(c.right() - 40., c.y + 10., 28., 28.) }
@@ -157,6 +166,7 @@ impl Stash {
         if self.items.is_empty() { return Hit::None }
         if self.close_btn().has(m) { return Hit::Close }
         if self.all_btn().has(m) { return Hit::All }
+        for i in 0..self.devs.len().min(3) { if self.dev_btn(i).has(m) { return Hit::Dev(i) } }
         if self.grid().has(m) { for i in 0..self.items.len() { if self.tile(i).inset(3.).has(m) { return Hit::Tile(i) } } return Hit::Grid }
         Hit::None
     }
@@ -212,6 +222,12 @@ impl Stash {
                 Do::Changed
             }
             Hit::Close => { self.items.clear(); self.sel.clear(); self.hide(); Do::Changed }
+            // the chosen files, or all of them, to that device
+            Hit::Dev(i) => {
+                let v = if !self.sel.is_empty() && self.sel.len() < self.items.len() { self.picked() } else { self.items.clone() };
+                let (k, n, _) = self.devs[i].clone();
+                Do::Send(k, n, v)
+            }
             _ => Do::Changed,
         }
     }
@@ -266,6 +282,9 @@ impl Stash {
         for i in 0..items.len().min(64) { hov[i] = self.ease(100 + i as u64, if hit == Hit::Tile(i) { 1. } else { 0. }, 16., dt); }
         let hall = self.ease(3, if hit == Hit::All { 1. } else { 0. }, 16., dt);
         let hcl = self.ease(4, if hit == Hit::Close { 1. } else { 0. }, 16., dt);
+        let mut hdev = [0f32; 3];
+        for i in 0..3 { hdev[i] = self.ease(20 + i as u64, if hit == Hit::Dev(i) { 1. } else { 0. }, 16., dt); }
+        let devs = self.devs.clone(); let dbtn: Vec<R> = (0..devs.len().min(3)).map(|i| self.dev_btn(i)).collect(); let dh = self.dev_h();
         let Some(g) = self.g.as_mut() else { return busy };
         let s = g.s;
         let has = g.backdrop.is_some();
@@ -303,7 +322,7 @@ impl Stash {
             let x = self_close(c);
             g.circle(x.cx(), x.cy(), 13., mix_c(white(0.10), rgb(0xFF453A), hcl));
             g.icon(icons::X, x.cx(), x.cy(), 13., T1, 2., false);
-            let gr = r(c.x + 10., c.y + 48., c.w - 20., c.h - 48. - 52.);
+            let gr = r(c.x + 10., c.y + 48., c.w - 20., c.h - 48. - 52. - dh);
             g.clip(gr);
             let cw = gr.w / 3.;
             for (i, p) in items.iter().enumerate() {
@@ -323,6 +342,18 @@ impl Stash {
             }
             if let Some((a0, _)) = &self.band { let (x0, y0) = (a0.0.min(self.m.0), a0.1.min(self.m.1)); let bx = r(x0, y0, (a0.0 - self.m.0).abs(), (a0.1 - self.m.1).abs()); g.rrect(bx, 6., BLUE.a(0.14)); g.rline(bx, 6., BLUE.a(0.7), 1.); }
             g.unclip();
+            // send to one of my devices: a button each
+            let ns0 = items.iter().filter(|x| self.sel.contains(x)).count();
+            for (i, (_, name, phone)) in devs.iter().take(3).enumerate() {
+                let b = dbtn[i]; let h = hdev[i];
+                g.rrect(b, 17., mix_c(BLUE.a(0.22), BLUE.a(0.9), h));
+                let ic = if *phone { icons::SMARTPHONE } else { icons::LAPTOP };
+                let short: String = name.split(" · ").next().unwrap_or(name).chars().take(18).collect();
+                let lw = g.width(&short, F::Med, 12.).min(b.w - 34.);
+                g.icon(ic, b.cx() - lw / 2. - 9., b.cy(), 14., T1, 1.8, false);
+                g.text(&short, r(b.cx() - lw / 2. + 3., b.y, lw + 6., b.h), F::Med, 12., T1, Al::L);
+            }
+            if !devs.is_empty() { let t = if ns0 > 0 && ns0 < items.len() { format!("Отправить выбранные ({ns0}) на:") } else { "Отправить на:".to_string() }; g.text(&t, r(c.x + 14., dbtn[0].y - 18., c.w - 28., 15.), F::Reg, 11., T2, Al::L); }
             let b = r(c.x + 12., c.bottom() - 46., c.w - 24., 34.);
             g.rrect(b, 17., mix_c(white(0.10), BLUE.a(0.85), hall));
             let ns = items.iter().filter(|x| self.sel.contains(x)).count();
@@ -425,9 +456,8 @@ extern "system" fn ll(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let st = &mut *std::ptr::addr_of_mut!(SH);
             let post = |msg: u32, p: POINT| { let h = TARGET.load(Relaxed); if h != 0 { let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(p.x as u32 as usize), LPARAM(p.y as isize)); } };
             match w.0 as u32 {
-                WM_LBUTTONDOWN => { SIDE_AT.store(true, Relaxed); st.down = true; st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; st.at = m.pt; PRESS = m.pt; }
+                WM_LBUTTONDOWN => { st.down = true; st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; st.at = m.pt; PRESS = m.pt; }
                 WM_LBUTTONUP => { if st.down { post(WM_BTNUP, m.pt); } st.down = false; }
-                WM_MOUSEMOVE if st.down && near_side(m.pt.x) && SIDE_AT.swap(false, Relaxed) => { post(crate::side::WM_SIDE, POINT { x: 9, y: 0 }); }
                 WM_MOUSEMOVE if st.down && st.fired && REARM.swap(false, Relaxed) => { st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; }
                 WM_MOUSEMOVE if st.down && !st.fired => {
                     let dx = m.pt.x - st.last;
@@ -447,17 +477,6 @@ extern "system" fn ll(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
         }
         CallNextHookEx(None, code, w, l)
-    }
-}
-/// Near the left or right edge of the whole desktop: worth telling the window, at most every so often.
-static SIDE_AT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
-fn near_side(x: i32) -> bool {
-    unsafe {
-        let (x0, w) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
-        let n = (80. * (TURN.load(Relaxed) as f32 / 34.)) as i32;
-        let near = x <= x0 + n || x >= x0 + w - 1 - n;
-        if !near { SIDE_AT.store(true, Relaxed); }
-        near
     }
 }
 /// Watches the mouse on its own thread, so a busy frame never makes Windows drop the hook.

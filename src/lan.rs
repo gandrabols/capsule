@@ -43,8 +43,6 @@ pub enum Cmd {
     Text(String, String),
     /// a question we asked: yes or no
     Answer(String, bool),
-    /// something was copied here: share it with my Capsules (shared clipboard)
-    Clip(String),
 }
 
 #[derive(Debug, Clone)]
@@ -57,8 +55,6 @@ pub enum LEv {
     Ask(String, String, String),
     /// text from one of my devices: who, the text
     Text(String, String),
-    /// the shared clipboard: copied on one of my devices, to put in the clipboard here quietly
-    Clip(String),
     Prog(u64, String, f32, bool),
     Got(u64, String),
     Sent(u64, String),
@@ -74,8 +70,6 @@ struct State {
     peers: HashMap<String, Peer>,
     sess: HashMap<String, Sess>,
     asks: HashMap<String, tokio::sync::oneshot::Sender<bool>>,
-    /// the last shared-clipboard text, sent or received: never sent back
-    last_clip: String,
 }
 type St = Arc<Mutex<State>>;
 struct Ctx { st: St, bus: Bus, cert: CertificateDer<'static>, key: Vec<u8> }
@@ -86,11 +80,11 @@ fn hexid() -> String { format!("{:016x}{:016x}", rnd(), rnd()) }
 fn fp_of(der: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(der).iter().map(|b| format!("{b:02X}")).collect() }
 /// Two copies on one machine (the self-check) each keep their own files.
 fn home_override() -> Option<PathBuf> { if cfg!(feature = "diag") { std::env::var("CAP_HOME").ok().filter(|s| !s.is_empty()).map(PathBuf::from) } else { None } }
-/// Where received files go: Capsule's box on Windows (they land in the container), Downloads elsewhere.
+/// Received files go straight into Downloads, on Windows and on a Mac (on Windows they also show in the box).
 fn inbox() -> PathBuf {
     if let Some(h) = home_override() { return h.join("Inbox") }
-    if cfg!(windows) { PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(crate::NAME).join("Inbox") }
-    else { PathBuf::from(std::env::var("HOME").unwrap_or(".".into())).join("Downloads") }
+    #[cfg(windows)] { crate::dl::downloads() }
+    #[cfg(not(windows))] { PathBuf::from(std::env::var("HOME").unwrap_or(".".into())).join("Downloads") }
 }
 /// Where the certificate is kept.
 fn conf_dir() -> PathBuf {
@@ -176,7 +170,7 @@ pub fn start(bus: Bus, alias: String, mine: Vec<(String, String)>) -> std::sync:
         rt.block_on(async move {
             let (cert, key) = identity();
             let fp = fp_of(&cert);
-            let st: St = Arc::new(Mutex::new(State { alias, fp, port: PORT, mine: mine.into_iter().collect(), peers: HashMap::new(), sess: HashMap::new(), asks: HashMap::new(), last_clip: String::new() }));
+            let st: St = Arc::new(Mutex::new(State { alias, fp, port: PORT, mine: mine.into_iter().collect(), peers: HashMap::new(), sess: HashMap::new(), asks: HashMap::new() }));
             let c: C = Arc::new(Ctx { st, bus, cert, key });
             // HTTPS server: the usual port, or the next free one if LocalSend itself runs on this PC
             let mut listener = None;
@@ -213,16 +207,6 @@ async fn command(c: &C, udp: &tokio::net::UdpSocket, m: Cmd) {
         Cmd::Answer(id, yes) => { if let Some(t) = c.st.lock().unwrap().asks.remove(&id) { let _ = t.send(yes); } }
         Cmd::Send(k, files) => send_files(c, &k, files).await,
         Cmd::Text(k, t) => send_text(c, &k, t).await,
-        Cmd::Clip(t) => {
-            // only to my own Capsules that are here now, and never what just came from them
-            let to: Vec<String> = {
-                let mut s = c.st.lock().unwrap();
-                if t.is_empty() || t == s.last_clip || t.len() > 1 << 20 { return }
-                s.last_clip = t.clone();
-                s.peers.iter().filter(|(k, p)| p.capsule && p.ok && p.seen.elapsed() < AWAY && s.mine.contains_key(*k)).map(|(k, _)| k.clone()).collect()
-            };
-            for k in to { let (c, t) = (c.clone(), t.clone()); tokio::spawn(async move { clip_to(&c, &k, t).await }); }
-        }
     }
 }
 
@@ -239,7 +223,7 @@ fn devs(c: &C) {
 fn info(c: &C, announce: Option<bool>) -> Value {
     let s = c.st.lock().unwrap();
     let model = if cfg!(target_os = "macos") { "macOS" } else if cfg!(windows) { "Windows" } else { "Linux" };
-    // "capsule": LocalSend ignores it; other Capsules know they can share the clipboard with us
+    // "capsule": LocalSend ignores it; other Capsules know it's one of them
     let mut v = json!({"alias": s.alias, "version": VERSION, "deviceModel": model, "deviceType": "desktop", "fingerprint": s.fp, "port": s.port, "protocol": "https", "download": false, "capsule": 1});
     if let Some(a) = announce { v["announce"] = json!(a); }
     v
@@ -443,15 +427,6 @@ async fn send_text(c: &C, k: &str, t: String) {
     }
 }
 
-/// The shared clipboard to one of my Capsules: a message marked "clip", taken without a question or a toast.
-async fn clip_to(c: &C, k: &str, t: String) {
-    let id = hexid();
-    let mut me = info(c, None); me["clip"] = json!(true);
-    let f = json!({"id": id, "fileName": format!("{id}.txt"), "size": t.len(), "fileType": "text/plain", "preview": t});
-    let body = serde_json::to_vec(&json!({"info": me, "files": {id: f}})).unwrap_or_default();
-    if let Err(e) = call(c, k, Method::POST, "/api/localsend/v2/prepare-upload", Some(body), 10).await { crate::sys::netlog(&format!("nearby: clipboard to {k}: {e}")); }
-}
-
 // ---------- server ----------
 async fn serve(c: C, l: tokio::net::TcpListener) {
     let pv = provider();
@@ -529,10 +504,6 @@ async fn prepare(c: &C, rq: Request<Incoming>, ip: IpAddr, cfp: Option<String>) 
         if f["fileType"].as_str().map(|t| t.starts_with("text/") || t == "text").unwrap_or(false) {
             if let Some(t) = f["preview"].as_str() {
                 let t = t.to_string();
-                if mine && info["clip"].as_bool() == Some(true) {
-                    c.st.lock().unwrap().last_clip = t.clone();
-                    c.bus.send(Ev::Lan(LEv::Clip(t))); return reply(204, None)
-                }
                 if mine || ask(c, &who, ok, format!("присылает текст: «{}»", t.chars().take(60).collect::<String>())).await { c.bus.send(Ev::Lan(LEv::Text(who, t))); return reply(204, None) }
                 return reply(403, None)
             }
@@ -586,7 +557,7 @@ async fn upload(c: &C, rq: Request<Incoming>, ip: IpAddr, q: HashMap<String, Str
     };
     let (_, name, size, sha, job) = f;
     let d = inbox(); let _ = std::fs::create_dir_all(&d);
-    let part = d.join(format!("{job:016x}.part"));
+    let part = d.join(format!("{name}.{job:08x}.part").replace(['/', '\\'], "_"));
     let r: Result<(), u16> = async {
         use sha2::Digest;
         let mut out = tokio::fs::File::create(&part).await.map_err(|_| 500u16)?;

@@ -9,7 +9,7 @@ pub fn run(a: &[String]) {
     let log = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")) { let _ = writeln!(f, "{m}"); } };
     let mut g = match Gfx::new(None, w, h, s) { Ok(g) => g, Err(e) => { log(format!("gfx: {e:?}")); return } };
     if let Ok((bw, bh, px)) = std::fs::read(&a[1]).map_err(|_| windows::core::Error::empty()).and_then(|b| media::decode(&b, 4000)) { if let Err(e) = g.set_backdrop_pixels(bw, bh, &px) { log(format!("bg {e:?}")); } }
-    let cfg = Cfg { lan_mine: vec![], clip_sync: true, lan_side: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
+    let cfg = Cfg { lan_mine: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
     let mut cfg = cfg; if a.get(3).map(|x| x == "mk").unwrap_or(false) { cfg.autohide = false; }
     let mut p = App::new(g, cfg, Links { media: None, audio: None, sys: None, desk: None });
     p.now = Now { y: 2026, mo: 12, d: 17, wd: 3, h: 22, mi: 9 };
@@ -196,6 +196,8 @@ pub fn run(a: &[String]) {
     for (name, items, over) in [("stash_empty", vec![], false), ("stash_over", vec![], true), ("stash_two", two.clone(), false), ("stash_many", many, false), ("stash_add", two, true), ("stash_sel", vec![], false)] {
         if name == "stash_sel" { st.items = ["Отчёт.docx", "Фото 1.jpg", "Фото 2.jpg", "Проект.psd", "Музыка"].iter().map(|n| format!("C:\\{n}")).collect(); st.sel = vec![st.items[1].clone(), st.items[2].clone()]; st.over = false; } else {
         st.items = items; st.over = over; st.sel.clear(); }
+        // my devices nearby: buttons in the box
+        st.devs = if name == "stash_many" || name == "stash_sel" { vec![("A".into(), "MacBook Air · Mac".into(), false), ("B".into(), "Pixel 8".into(), true)] } else if name == "stash_two" { vec![("A".into(), "MacBook Air · Mac".into(), false)] } else { vec![] };
         match st.demo(s, bgp.as_ref()) { Some((w, h, px)) => { let _ = std::fs::write(format!("{dir}/{k:02}_{name}_{w}x{h}.bgra"), px); log(format!("{name} ok")); } None => log(format!("{name} failed")) }
         k += 1;
     }

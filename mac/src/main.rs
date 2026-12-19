@@ -1,6 +1,6 @@
 //! Capsule for Mac: a menu-bar icon, nothing else on screen.
-//! Devices nearby (Capsule PCs, anything with LocalSend), files both ways, a shared clipboard with my own
-//! devices, and a file held at the left or right screen edge for a second flies to the device set for that edge.
+//! Devices nearby (Capsule PCs, anything with LocalSend), files both ways: shake a file while dragging it,
+//! it goes into the box, and from there to one of my devices.
 //! The network part is the same file the Windows Capsule uses (src/lan.rs).
 #![cfg_attr(target_os = "macos", windows_subsystem = "windows")]
 
@@ -32,11 +32,11 @@ pub mod sys {
     }
 }
 
-/// Settings: my devices, the shared clipboard, which device each screen edge sends to.
+/// Settings: my devices.
 pub mod cfg {
     use serde_json::{json, Value};
     #[derive(Default, Clone)]
-    pub struct Cfg { pub mine: Vec<(String, String)>, pub sync: bool, pub side: Vec<(String, u8)> }
+    pub struct Cfg { pub mine: Vec<(String, String)> }
     fn path() -> std::path::PathBuf {
         let home = std::env::var("HOME").unwrap_or(".".into());
         if cfg!(target_os = "macos") { std::path::PathBuf::from(home).join("Library/Application Support/Capsule/mac.json") } else { std::path::PathBuf::from(home).join(".config/capsule/mac.json") }
@@ -44,24 +44,13 @@ pub mod cfg {
     impl Cfg {
         pub fn load() -> Cfg {
             let v: Value = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-            Cfg {
-                mine: v["mine"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["a"].as_str().unwrap_or("").into()))).collect()).unwrap_or_default(),
-                sync: v["sync"].as_bool().unwrap_or(false),
-                side: v["side"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["s"].as_u64()? as u8))).collect()).unwrap_or_default(),
-            }
+            Cfg { mine: v["mine"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["a"].as_str().unwrap_or("").into()))).collect()).unwrap_or_default() }
         }
+        #[allow(dead_code)]
         pub fn save(&self) {
-            let v = json!({"mine": self.mine.iter().map(|t| json!({"k": t.0, "a": t.1})).collect::<Vec<_>>(), "sync": self.sync, "side": self.side.iter().map(|t| json!({"k": t.0, "s": t.1})).collect::<Vec<_>>()});
+            let v = json!({"mine": self.mine.iter().map(|t| json!({"k": t.0, "a": t.1})).collect::<Vec<_>>()});
             let p = path(); let _ = std::fs::create_dir_all(p.parent().unwrap());
             let _ = std::fs::write(p, serde_json::to_vec_pretty(&v).unwrap_or_default());
-        }
-        /// The device for the left (1) or right (2) edge: the one set for it, or my only device here now.
-        pub fn side_dev(&self, devs: &[crate::lan::Dev], side: u8) -> Option<(String, String)> {
-            let here: Vec<&crate::lan::Dev> = devs.iter().filter(|d| d.mine && d.online).collect();
-            if let Some(d) = here.iter().find(|d| self.side.iter().any(|x| x.0 == d.key && x.1 == side)) { return Some((d.key.clone(), d.alias.clone())) }
-            let set = here.iter().filter(|d| self.side.iter().any(|x| x.0 == d.key)).count();
-            if here.len() == 1 && set == 0 { return Some((here[0].key.clone(), here[0].alias.clone())) }
-            None
         }
     }
 }

@@ -78,7 +78,7 @@ pub enum Focus { Search, Task, City, Note, Tr, Name, Code, Msg }
 pub enum Toast { Poke(String, u8), Msg(String, String, String), Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), Lan(crate::lan::Cmd), LanClip(String), ToBox(String), Sfx(crate::sfx::Sfx), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), Lan(crate::lan::Cmd), ToBox(String), Sfx(crate::sfx::Sfx), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -86,7 +86,7 @@ pub struct In { pub m: (f32, f32), pub inside: bool, pub down: bool, pub press: 
 
 struct Hit { over: bool, h: f32, p: f32, click: bool, held: bool }
 
-pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5], pub sounds: bool, pub lan_mine: Vec<(String, String)>, pub clip_sync: bool, pub lan_side: Vec<(String, u8)> }
+pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5], pub sounds: bool, pub lan_mine: Vec<(String, String)> }
 impl Cfg {
     fn path() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME).join("config.json") }
     /// settings from earlier versions, when the program was called Fuckin Island or Ostrov
@@ -109,8 +109,6 @@ impl Cfg {
             stash: v["stash"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
             stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true),
             keys: { let mut k = crate::keys::DEFAULTS; if let Some(a) = v["keys"].as_array() { for (i, x) in a.iter().take(5).enumerate() { if let Some(x) = x.as_u64() { k[i] = x as u32; } } } k },
-            clip_sync: b("clip_sync", false),
-            lan_side: v["lan_side"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["s"].as_u64()? as u8))).collect()).unwrap_or_default(),
             lan_mine: v["lan_mine"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["a"].as_str().unwrap_or("").into()))).collect()).unwrap_or_default(),
             notes: v["notes"].as_array().map(|a| a.iter().filter_map(|t| Some((t["d"].as_str()?.into(), t["t"].as_str()?.into()))).collect()).unwrap_or_default(),
         }
@@ -121,7 +119,6 @@ impl Cfg {
             "dock": self.dock.as_ref().map(|d| d.iter().map(|t| serde_json::json!({"n": t.0, "p": t.1})).collect::<Vec<_>>()),
             "notes": self.notes.iter().map(|t| serde_json::json!({"d": t.0, "t": t.1})).collect::<Vec<_>>(),
             "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds,
-            "clip_sync": self.clip_sync, "lan_side": self.lan_side.iter().map(|t| serde_json::json!({"k": t.0, "s": t.1})).collect::<Vec<_>>(),
             "lan_mine": self.lan_mine.iter().map(|t| serde_json::json!({"k": t.0, "a": t.1})).collect::<Vec<_>>()});
         let p = Self::path();
         let _ = std::fs::create_dir_all(p.parent().unwrap());
@@ -702,8 +699,6 @@ impl App {
         match e {
             LEv::Devs(v) => { self.lan = v; }
             LEv::Ask(id, who, what) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.push(Ask { kind: 2, key: id, fid: 0, who, what }); self.toast = None; }
-            // the shared clipboard: quietly, no toast
-            LEv::Clip(t) => { self.acts.push(Act::Copy(t)); }
             LEv::Text(who, t) => { self.acts.push(Act::Copy(t)); self.toast(Toast::Info(icons::COPY, format!("Текст с «{who}» в буфере — Ctrl+V")), 3.5); }
             LEv::Prog(fid, title, p, _in) => {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
@@ -723,15 +718,8 @@ impl App {
         }
         self.busy = true;
     }
-    /// The device a file held at the left (1) or right (2) screen edge goes to: the one set for that edge,
-    /// or my only device that is here now. Its key and name.
-    pub fn side_dev(&self, side: u8) -> Option<(String, String)> {
-        let here: Vec<&crate::lan::Dev> = self.lan.iter().filter(|d| d.mine && d.online).collect();
-        if let Some(d) = here.iter().find(|d| self.cfg.lan_side.iter().any(|x| x.0 == d.key && x.1 == side)) { return Some((d.key.clone(), d.alias.clone())) }
-        let set = here.iter().filter(|d| self.cfg.lan_side.iter().any(|x| x.0 == d.key)).count();
-        if here.len() == 1 && set == 0 { return Some((here[0].key.clone(), here[0].alias.clone())) }
-        None
-    }
+    /// My devices here now, for the box's send buttons: key, name, phone.
+    pub fn my_devices(&self) -> Vec<(String, String, bool)> { self.lan.iter().filter(|d| d.mine && d.online).map(|d| (d.key.clone(), d.alias.clone(), d.phone)).collect() }
     /// Devices on the same Wi-Fi: mine first. Drop files on one to send; the clipboard button sends what's copied.
     fn nearby(&mut self, rt: R, y0: f32) {
         let blue = rgb(0x64D2FF); let gold = rgb(0xFFD60A);
@@ -754,47 +742,21 @@ impl App {
             let col = if d.online { T1 } else { T3 };
             self.g.icon(if d.phone { icons::SMARTPHONE } else { icons::LAPTOP }, row.x + 22., row.cy(), 17., col, 1.8, false);
             let sub = if !d.online { "не в сети".to_string() } else if !d.ok { "не проверено".to_string() } else if d.mine { "моё".to_string() } else { d.model.clone() };
-            let tw = row.w - 44. - if d.mine { 118. } else { 84. };
+            let tw = row.w - 44. - 50.;
             self.g.text(&d.alias, r(row.x + 44., row.y + 4., tw, 18.), F::Med, 13.5, col, Al::L);
             self.g.text(&sub, r(row.x + 44., row.y + 21., tw, 15.), F::Reg, 11., T3, Al::L);
             if !self.fr_send.is_empty() { if h.click { act = Some((d.key.clone(), 9)); } continue }
-            if d.mine {
-                // which screen edge sends to this device: none, right, left
-                let side = self.cfg.lan_side.iter().find(|x| x.0 == d.key).map(|x| x.1).unwrap_or(0);
-                let eb = r(row.right() - 106., row.cy() - 14., 28., 28.); let he = self.hit(id("lanside", i), eb);
-                self.g.circle(eb.cx(), eb.cy(), 14., if side > 0 { blue.a(0.16 + 0.12 * he.h) } else { white(0.05 + 0.1 * he.h) });
-                let ic = if side == 1 { icons::ARROW_LEFT } else { icons::ARROW_RIGHT };
-                self.g.icon(ic, eb.cx(), eb.cy(), 14., if side > 0 { blue } else { T3.a(0.7 + 0.3 * he.h) }, 2., false);
-                if he.click { act = Some((d.key.clone(), 3)); }
-                if he.over { let t = match side { 2 => "Файл к правому краю экрана — сюда", 1 => "Файл к левому краю экрана — сюда", _ => "Выбрать край экрана для этого устройства" }; self.g.text(t, r(row.x + 44., row.y + 21., row.w - 44. - 118., 15.), F::Reg, 11., blue, Al::L); }
-            }
-            let sb = r(row.right() - 72., row.cy() - 14., 28., 28.); let hs = self.hit(id("lanst", i), sb);
+            let sb = r(row.right() - 38., row.cy() - 14., 28., 28.); let hs = self.hit(id("lanst", i), sb);
             self.g.circle(sb.cx(), sb.cy(), 14., if d.mine { gold.a(0.18 + 0.12 * hs.h) } else { white(0.05 + 0.1 * hs.h) });
             self.g.icon(icons::STAR, sb.cx(), sb.cy(), 14., if d.mine { gold } else { T2.a(0.6 + 0.4 * hs.h) }, 1.8, false);
             if hs.click { act = Some((d.key.clone(), if d.mine { 0 } else { 1 })); }
-            let cb = r(row.right() - 38., row.cy() - 14., 28., 28.); let hc = self.hit(id("lancb", i), cb);
-            self.g.circle(cb.cx(), cb.cy(), 14., blue.a(0.12 + 0.2 * hc.h)); self.g.icon(icons::CLIPBOARD, cb.cx(), cb.cy(), 14., T1.a(0.7 + 0.3 * hc.h), 1.8, false);
-            if hc.click { act = Some((d.key.clone(), 2)); }
-            if hc.over || hs.over { let t = if hc.over { "Отправить буфер обмена" } else if d.mine { "Убрать из моих" } else { "Моё устройство — без вопросов" }; self.g.text(t, r(row.x + 44., row.y + 21., row.w - 44. - 84., 15.), F::Reg, 11., blue, Al::L); }
+            if hs.over { let t = if d.mine { "Убрать из моих" } else { "Моё — без вопросов, и в контейнере" }; self.g.text(t, r(row.x + 44., row.y + 21., tw, 15.), F::Reg, 11., blue, Al::L); }
         }
-        // the shared clipboard: copy on one of my devices, paste on another
-        let sy = rt.bottom() - 58.;
-        if self.toggle("clipsync", rt.x + 16., sy, self.cfg.clip_sync) { self.cfg.clip_sync = !self.cfg.clip_sync; self.acts.push(Act::Save); }
-        self.g.text("Общий буфер обмена", r(rt.x + 72., sy - 1., rt.w - 84., 17.), F::Med, 12.5, T1, Al::L);
-        self.g.text("копируй на одном — вставляй на другом", r(rt.x + 72., sy + 15., rt.w - 84., 15.), F::Reg, 11., T3, Al::L);
+        if !self.lan.is_empty() { self.g.text("Отметь свои звёздочкой — потряси файл, он ляжет в контейнер, оттуда отправишь", r(rt.x + 16., rt.bottom() - 58., rt.w - 32., 32.), F::Reg, 11., T3, Al::C); }
         self.g.text(&foot, r(rt.x + 12., rt.bottom() - 22., rt.w - 24., 16.), F::Reg, 11., T3, Al::C);
         if let Some((k, a)) = act {
             match a {
                 9 => { let f = std::mem::take(&mut self.fr_send); self.acts.push(Act::Lan(crate::lan::Cmd::Send(k, f))); }
-                2 => self.acts.push(Act::LanClip(k)),
-                3 => {
-                    // none → right → left → none; one device per edge
-                    let cur = self.cfg.lan_side.iter().find(|x| x.0 == k).map(|x| x.1).unwrap_or(0);
-                    let next = match cur { 0 => 2, 2 => 1, _ => 0 };
-                    self.cfg.lan_side.retain(|x| x.0 != k && (next == 0 || x.1 != next));
-                    if next > 0 { self.cfg.lan_side.push((k, next)); }
-                    self.acts.push(Act::Save);
-                }
                 on => {
                     let on = on == 1;
                     if let Some(d) = self.lan.iter_mut().find(|d| d.key == k) {
@@ -1248,7 +1210,6 @@ impl App {
             Dev { key: "D".into(), alias: "DESKTOP-7Q2 · ПК".into(), model: "Windows".into(), phone: false, ok: false, mine: false, online: true, capsule: true },
         ];
         self.lan_alias = "Хасан · ПК".into(); self.fr_mode = 1;
-        self.cfg.lan_side = vec![("B".into(), 1)];
         self.asks.clear();
         if ask { self.asks.push(Ask { kind: 2, key: "x".into(), fid: 0, who: "Juicy Mango".into(), what: "кидает 3 файла · 12 МБ".into() }); }
     }

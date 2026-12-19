@@ -1,6 +1,6 @@
 //! Without a Mac (Linux): the same network part in a terminal, to check it against Capsule on Windows.
 //!   Capsule recv <secs>          take everything offered, print what happens
-//!   Capsule send <file> <secs>   send the file and a text to the first device found, then mark it mine and share the clipboard
+//!   Capsule send <file> <secs>   send the file and a text to the first device found, then mark it mine
 use crate::bus::{Bus, Ev};
 use crate::lan::{Cmd, LEv};
 use std::time::{Duration, Instant};
@@ -32,8 +32,6 @@ pub fn run() {
                 let _ = lan.send(Cmd::Text(k.clone(), "Текст с Linux".into()));
                 std::thread::sleep(Duration::from_secs(2));
                 let _ = lan.send(Cmd::Mine(k.clone(), true));
-                std::thread::sleep(Duration::from_millis(500));
-                let _ = lan.send(Cmd::Clip("Общий буфер с Linux".into()));
             }
         }
     }
