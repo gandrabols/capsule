@@ -1,6 +1,6 @@
 [package]
 name = "capsule-mac"
-version = "3.5.0"
+version = "3.6.0"
 edition = "2021"
 description = "Capsule for Mac: files and a shared clipboard with your Capsule PCs on the same Wi-Fi"
 license = "MIT"
