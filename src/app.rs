@@ -37,7 +37,7 @@ pub enum Focus { Search, Task, City, Note, Tr, Name, Code }
 pub enum Toast { Poke(String, u8), Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), ToBox(String), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), ToBox(String), Sfx(crate::sfx::Sfx), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -45,7 +45,7 @@ pub struct In { pub m: (f32, f32), pub inside: bool, pub down: bool, pub press: 
 
 struct Hit { over: bool, h: f32, p: f32, click: bool, held: bool }
 
-pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5] }
+pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5], pub sounds: bool }
 impl Cfg {
     fn path() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME).join("config.json") }
     /// settings from earlier versions, when the program was called Fuckin Island or Ostrov
@@ -66,7 +66,7 @@ impl Cfg {
             timer_s: v["timer_s"].as_u64().map(|x| x as u32).unwrap_or(v["timer"].as_u64().unwrap_or(25) as u32 * 60), hid_icons: b("hid_icons", false),
             dock: v["dock"].as_array().map(|a| a.iter().filter_map(|t| Some((t["n"].as_str()?.into(), t["p"].as_str()?.into()))).collect()),
             stash: v["stash"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
-            stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true),
+            stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true),
             keys: { let mut k = crate::keys::DEFAULTS; if let Some(a) = v["keys"].as_array() { for (i, x) in a.iter().take(5).enumerate() { if let Some(x) = x.as_u64() { k[i] = x as u32; } } } k },
             notes: v["notes"].as_array().map(|a| a.iter().filter_map(|t| Some((t["d"].as_str()?.into(), t["t"].as_str()?.into()))).collect()).unwrap_or_default(),
         }
@@ -76,7 +76,7 @@ impl Cfg {
             "tasks": self.tasks.iter().map(|t| serde_json::json!({"t": t.0, "d": t.1})).collect::<Vec<_>>(), "shelf": self.shelf, "uses": self.uses, "timer_s": self.timer_s, "hid_icons": self.hid_icons,
             "dock": self.dock.as_ref().map(|d| d.iter().map(|t| serde_json::json!({"n": t.0, "p": t.1})).collect::<Vec<_>>()),
             "notes": self.notes.iter().map(|t| serde_json::json!({"d": t.0, "t": t.1})).collect::<Vec<_>>(),
-            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys});
+            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds});
         let p = Self::path();
         let _ = std::fs::create_dir_all(p.parent().unwrap());
         let tmp = p.with_extension("tmp");
@@ -205,8 +205,8 @@ impl App {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.thumb = Some((w, h, px)); j.bmp = None; }
                 true
             }
-            Ev::Voice(st) => { self.voice = Some(st); self.toast = None; self.busy = true; true }
-            Ev::VoiceDone(r) => { self.voice = None; if let Err(e) = r { if !e.is_empty() { self.toast(Toast::DlFail(e), 3.5); } } self.busy = true; true }
+            Ev::Voice(st) => { if st == 0 { self.sfx(crate::sfx::Sfx::Listen); } self.voice = Some(st); self.toast = None; self.busy = true; true }
+            Ev::VoiceDone(r) => { if r.is_ok() { self.sfx(crate::sfx::Sfx::Stop); } self.voice = None; if let Err(e) = r { if !e.is_empty() { self.toast(Toast::DlFail(e), 3.5); } } self.busy = true; true }
             Ev::DlPrep(p, s) => { self.prep = if p >= 1. { None } else { Some((p, s)) }; true }
             Ev::DlProg(id, p, st) => { if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id) { j.p = j.p.max(p); j.st = st; } !self.open }
             Ev::DlDone(id, r) => {
@@ -261,13 +261,21 @@ impl App {
             Ev::Missing(p) => { let n = p.trim_end_matches('\\').rsplit('\\').next().unwrap_or("").to_string(); self.toast(Toast::Info(icons::X, format!("Не найдено: {n}")), 2.6); true }
         }
     }
+    /// A sound, when sounds are on.
+    pub fn sfx(&mut self, s: crate::sfx::Sfx) { if self.cfg.sounds { self.acts.push(Act::Sfx(s)); } }
     pub fn toast(&mut self, t: Toast, sec: f32) {
+        {
+            use crate::sfx::Sfx;
+            let s = match &t { Toast::Saved(..) => Some(Sfx::Done), Toast::DlFail(_) => Some(Sfx::Error), Toast::Poke(..) => Some(Sfx::Poke), Toast::Update(_) => Some(Sfx::Ask), Toast::Info(ic, _) if *ic == icons::COPY => Some(Sfx::Tick), _ => None };
+            if let Some(s) = s { self.sfx(s); }
+        }
         if let Some((Toast::TimerDone, u)) = &self.toast { if *u > Instant::now() && t != Toast::TimerDone { return } }
         self.toast_last = t.clone();
         self.toast = Some((t, Instant::now() + Duration::from_secs_f32(sec)));
         self.busy = true;
     }
     pub fn set_open(&mut self, o: bool) {
+        if o != self.open { self.sfx(if o { crate::sfx::Sfx::Open } else { crate::sfx::Sfx::Close }); }
         if o == self.open { return }
         if self.catching.take().is_some() { self.acts.push(Act::CatchKey(None)); }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
@@ -500,8 +508,8 @@ impl App {
             PEv::Me(n, set) => { self.me = n.clone(); if !set { self.naming = true; self.name_in = n; } }
             PEv::Friends(f) => { self.friends = f; if !self.friends.is_empty() { self.p2p_on = true; } }
             PEv::Code(c) => { self.fr_code = Some(c.clone()); self.acts.push(Act::Copy(c)); self.toast(Toast::Info(icons::COPY, "Код скопирован — отправь его другу".into()), 3.5); }
-            PEv::Request(k, who) => { self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
-            PEv::Offer(fid, who, file, size) => { self.asks.push(Ask { kind: 1, key: String::new(), fid, who, what: format!("{file} · {}", human(size)) }); self.toast = None; }
+            PEv::Request(k, who) => { self.sfx(crate::sfx::Sfx::Ask); self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
+            PEv::Offer(fid, who, file, size) => { self.sfx(crate::sfx::Sfx::Ask); self.asks.push(Ask { kind: 1, key: String::new(), fid, who, what: format!("{file} · {}", human(size)) }); self.toast = None; }
             PEv::Poke(who, k) => { self.poke_t = 1.; self.toast(Toast::Poke(who, k), 3.5); }
             PEv::Prog(fid, title, p, _in) => {
                 if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
@@ -1909,22 +1917,23 @@ impl App {
 
     fn settings(&mut self, b: R) {
         let l = r(b.x, b.y, 372., 341.); self.tile(l);
-        let rows: [(&'static str, &str, &str, bool); 7] = [
+        let rows: [(&'static str, &str, &str, bool); 8] = [
             ("s0", "Запускать вместе с Windows", "Остров появится сразу после входа", self.autostart),
             ("s1", "Прятать под край экрана", "Сам остров спрятан, пока не нужен", self.cfg.autohide),
             ("s5", "Выезжать от мыши", if self.cfg.mouse { "Когда мышь задержится у верхнего края" } else { "Выключено: открывается только по Alt + Q" }, self.cfg.mouse),
             ("s2", "Показывать раскладку", "Подсказка RU / EN / FR при переключении", self.cfg.lang),
             ("s3", "Виден на скриншотах и записи", "Но стекло станет без размытия", self.cfg.visible),
             ("s4", "Значки на рабочем столе", "Сами файлы остаются на своих местах", self.icons_on),
-            ("s6", "Контейнер встряхиванием", "Зажми файлы и потряси мышью вбок", self.cfg.shake)];
+            ("s6", "Контейнер встряхиванием", "Зажми файлы и потряси мышью вбок", self.cfg.shake),
+            ("s7", "Звуки", "Тихие звуки: открытие, готово, друзья", self.cfg.sounds)];
         for (i, (n, t, s, on)) in rows.into_iter().enumerate() {
-            let y = l.y + 7. + 46.67 * i as f32;
+            let y = l.y + 5. + 41.6 * i as f32;
             // the mouse switch only matters while the island hides
             let dim = if i == 2 && !self.cfg.autohide { 0.45 } else { 1. };
-            self.g.text(t, r(l.x + 16., y + 5., 280., 20.), F::Med, 13.5, T1.a(dim), Al::L); self.g.text(s, r(l.x + 16., y + 23., 290., 17.), F::Reg, 11.5, T2.a(dim), Al::L);
+            self.g.text(t, r(l.x + 16., y + 3., 280., 20.), F::Med, 13.5, T1.a(dim), Al::L); self.g.text(s, r(l.x + 16., y + 20., 290., 17.), F::Reg, 11.5, T2.a(dim), Al::L);
             if i > 0 { self.g.rect(r(l.x + 16., y, l.w - 32., 1.), white(0.07)); }
-            if self.toggle(n, l.right() - 62., y + 9., on) {
-                match i { 0 => { self.autostart = !on; self.acts.push(Act::Autostart(!on)) } 1 => self.cfg.autohide = !on, 2 => self.cfg.mouse = !on, 3 => self.cfg.lang = !on, 4 => { self.cfg.visible = !on; self.acts.push(Act::Capture) } 5 => { self.icons_on = !on; self.acts.push(Act::Icons) } _ => self.cfg.shake = !on, }
+            if self.toggle(n, l.right() - 62., y + 7., on) {
+                match i { 0 => { self.autostart = !on; self.acts.push(Act::Autostart(!on)) } 1 => self.cfg.autohide = !on, 2 => self.cfg.mouse = !on, 3 => self.cfg.lang = !on, 4 => { self.cfg.visible = !on; self.acts.push(Act::Capture) } 5 => { self.icons_on = !on; self.acts.push(Act::Icons) } 6 => self.cfg.shake = !on, _ => { self.cfg.sounds = !on; if !on { self.acts.push(Act::Sfx(crate::sfx::Sfx::Tick)); } } }
                 self.acts.push(Act::Save); self.busy = true;
             }
         }

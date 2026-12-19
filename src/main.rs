@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod sfx; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -49,6 +49,8 @@ fn main() {
     if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--p2pbot").unwrap_or(false) { p2p::bot(&a[2]); return }
+    #[cfg(feature = "diag")]
+    if a.get(1).map(|s| s == "--sfx").unwrap_or(false) { sfx::dump(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--typetest").unwrap_or(false) { std::thread::sleep(std::time::Duration::from_secs(2)); voice::type_text(&a[2]); return }
     // used by the uninstaller: nobody should be left with an empty desktop
@@ -573,6 +575,7 @@ impl Ui {
                     Act::Beep => { let _ = windows::Win32::Media::Audio::PlaySoundW(w!("Notification.Looping.Alarm2"), None, windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC); }
                     Act::CatchKey(a) => keys::catch(a),
                     Act::P2p(c) => { let _ = self.p2p_tx.send(c); }
+                    Act::Sfx(s) => sfx::play(s),
                     // a file from a friend lands in the box, ready to be dragged anywhere
                     Act::ToBox(p) => { self.stash.add(vec![p]); self.stash.restore(); self.st_busy = true; self.save_stash(); }
                     Act::Quit => { self.app.cfg.save(); PostQuitMessage(0); }
