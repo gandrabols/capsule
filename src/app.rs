@@ -311,7 +311,7 @@ impl App {
         if self.toast_on() {
             return match &self.toast_last { Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
-        if let Some(v) = self.voice { return (if v == 0 { 250. } else { 230. }, 40.) }
+        if let Some(v) = self.voice { return (if v == 0 { 280. } else { 230. }, 40.) }
         if !self.jobs.is_empty() || self.prep.is_some() { return (380., 40.) }
         if self.peek && self.media_c() { return (376., 72.) }
         let hv = if self.inp.inside { (10., 4.) } else { (0., 0.) };
@@ -610,7 +610,8 @@ impl App {
                 let h = 3. + v.sqrt() * 18.; let x = x0 + i as f32 * 4.6;
                 self.g.rrect(r(x, cy - h / 2., 2.6, h), 1.3, white(0.35 + 0.5 * (i as f32 / n as f32)));
             }
-            self.g.text("говори", r(rc.right() - 70., rc.y, 56., rc.h), F::Med, 12.5, T2, Al::R);
+            let l = crate::voice::LANGS[crate::voice::LANG.load(std::sync::atomic::Ordering::Relaxed).min(crate::voice::LANGS.len() - 1)].2;
+            self.g.text(&format!("говори · {l}"), r(rc.right() - 96., rc.y, 82., rc.h), F::Med, 12.5, T2, Al::R);
         } else {
             self.g.text("Распознаю…", r(rc.x + 46., rc.y, rc.w - 90., rc.h), F::Med, 13., T1, Al::L);
             let a = 0.45 + 0.4 * (self.t * 4.).sin().abs();

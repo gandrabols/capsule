@@ -67,7 +67,7 @@ The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [
 Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> for a second and the capsule shows the keyboard shortcuts of the program in front: ready lists for Photoshop, Illustrator, browsers, Explorer, Telegram, Discord, Word, Excel, VS Code, Sublime Text and CapCut; for other programs, what their menus say, and Windows' own. Let go and it closes.
 
 ### Voice typing — hold the right <kbd>Ctrl</kbd>
-Hold the right <kbd>Ctrl</kbd>, speak, let go: the words are typed wherever the cursor is — a chat, a browser, Word. Russian, French, English and the other languages Whisper knows are recognised on your computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp); the model (about 470 MB) is downloaded once, the first time.
+Hold the right <kbd>Ctrl</kbd>, speak, let go: the words are typed wherever the cursor is — a chat, a browser, Word. Russian, French, English and the other languages Whisper knows are recognised on your computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp); the language follows the keyboard layout of the program you type into (Russian layout — Russian); the large-v3-turbo model (about 550 MB) is downloaded once, the first time.
 
 ### Your own keys
 Every Capsule key can be changed in Settings: click it and press the new keys (<kbd>Esc</kbd> keeps the old ones, <kbd>Backspace</kbd> turns it off).

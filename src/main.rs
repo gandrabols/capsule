@@ -685,6 +685,13 @@ impl Ui {
         }
         if self.voice_on { return }
         self.voice_on = true;
+        // speak the language the keyboard is set to in the program in front
+        unsafe {
+            let f = GetForegroundWindow();
+            let t = GetWindowThreadProcessId(f, None);
+            let hkl = GetKeyboardLayout(t);
+            voice::LANG.store(voice::lang_for((hkl.0 as usize & 0xFFFF) as u16), std::sync::atomic::Ordering::Relaxed);
+        }
         let _ = self.voice_tx.send(voice::Cmd::Start);
     }
     fn cheat_show(&mut self) {

@@ -1,6 +1,7 @@
 // Voice typing: hold the right Ctrl, speak, let go — the words are typed where the cursor is.
-// Recognition runs on this computer: whisper.cpp (carried inside Capsule) with the "small" Whisper model,
-// downloaded once on first use and checked against its published SHA-1.
+// Recognition runs on this computer: whisper.cpp (carried inside Capsule) with the Whisper large-v3-turbo model
+// (5-bit), downloaded once on first use and checked against its published SHA-1. The language is the one the
+// keyboard is set to in the program being typed into (Russian layout → Russian), so Whisper does not have to guess.
 use crate::bus::*;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
@@ -9,8 +10,23 @@ use std::time::{Duration, Instant};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Threading::*;
 
-const MODEL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin";
-const MODEL_SHA1: &str = "55356645c2b361a969dfd0ef2c5a50d530afd8d5";
+const MODEL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin";
+const MODEL_SHA1: &str = "e050f7970618a659205450ad97eb95a18d69c9ee";
+const MODEL_FILE: &str = "ggml-large-v3-turbo-q5_0.bin";
+/// Languages by keyboard layout (primary language id), with a line of ordinary text that sets Whisper's tone and punctuation.
+pub const LANGS: [(u16, &str, &str, &str); 7] = [
+    (0x19, "ru", "RU", "Привет! Это обычный текст, с запятыми, точками и вопросами?"),
+    (0x0C, "fr", "FR", "Bonjour ! Voici un texte normal, avec des virgules et des points."),
+    (0x09, "en", "EN", "Hello! This is normal text, with commas, periods and questions?"),
+    (0x22, "uk", "UK", "Привіт! Це звичайний текст, з комами та крапками."),
+    (0x07, "de", "DE", "Hallo! Das ist ein normaler Text, mit Kommas und Punkten."),
+    (0x0A, "es", "ES", "¡Hola! Este es un texto normal, con comas y puntos."),
+    (0x10, "it", "IT", "Ciao! Questo è un testo normale, con virgole e punti."),
+];
+/// The language of the current dictation (index into LANGS).
+pub static LANG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The language for a keyboard layout id; Russian when it is none of ours.
+pub fn lang_for(layout: u16) -> usize { LANGS.iter().position(|l| l.0 == layout & 0x3FF).unwrap_or(0) }
 static AVX2: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wcli-avx2.z"));
 static BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/wcli-base.z"));
 const RATE: u32 = 16000;
@@ -51,7 +67,8 @@ pub fn start(bus: Bus) -> Sender<Cmd> {
 fn prepare(bus: &Bus) -> Result<(), String> {
     let d = tools(); std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
     let exe = d.join("whisper-cli.exe");
-    if !exe.exists() {
+    // written again when Capsule carries a newer build than the one on disk
+    if std::fs::metadata(&exe).map(|m| m.len()).unwrap_or(0) != unpacked_len() {
         // AVX2 when the processor has it (almost all since 2013), else the plain build
         let avx2 = unsafe { windows::Win32::System::Threading::IsProcessorFeaturePresent(PROCESSOR_FEATURE_ID(40)).as_bool() };
         let packed = if avx2 && !AVX2.is_empty() { AVX2 } else { BASE };
@@ -59,7 +76,7 @@ fn prepare(bus: &Bus) -> Result<(), String> {
         let raw = miniz_oxide::inflate::decompress_to_vec_zlib(packed).map_err(|_| "Не получилось распаковать распознавание".to_string())?;
         std::fs::write(&exe, raw).map_err(|e| e.to_string())?;
     }
-    let m = d.join("ggml-small.bin");
+    let m = d.join(MODEL_FILE);
     if !m.exists() {
         let part = d.join("ggml-small.download");
         let msg = "Скачиваю модель для голоса (один раз)";
@@ -67,11 +84,19 @@ fn prepare(bus: &Bus) -> Result<(), String> {
         crate::upd::get_file(MODEL, &part, &mut |p| bus.send(Ev::DlPrep(0.01 + p * 0.97, msg.into())))?;
         if sha1_file(&part).as_deref() != Some(MODEL_SHA1) { let _ = std::fs::remove_file(&part); return Err("Модель пришла повреждённой".into()) }
         std::fs::rename(&part, &m).map_err(|e| e.to_string())?;
+        // the smaller model of the first version is no longer needed
+        let _ = std::fs::remove_file(d.join("ggml-small.bin"));
         bus.send(Ev::DlPrep(1., String::new()));
     }
     Ok(())
 }
 
+/// Size of the build Capsule carries.
+fn unpacked_len() -> u64 {
+    let avx2 = unsafe { windows::Win32::System::Threading::IsProcessorFeaturePresent(PROCESSOR_FEATURE_ID(40)).as_bool() };
+    let packed = if avx2 && !AVX2.is_empty() { AVX2 } else { BASE };
+    miniz_oxide::inflate::decompress_to_vec_zlib(packed).map(|v| v.len() as u64).unwrap_or(0)
+}
 fn sha1_file(p: &std::path::Path) -> Option<String> {
     use std::io::Read;
     use windows::Win32::Security::Cryptography::*;
@@ -137,6 +162,12 @@ fn record(rx: &Receiver<Cmd>) -> Result<Option<Vec<i16>>, String> {
 
 fn recognize(pcm: &[i16]) -> Result<String, String> {
     let d = tools();
+    // a quiet microphone is brought up to a clear level (at most 8 times louder)
+    let peak = pcm.iter().map(|s| s.unsigned_abs()).max().unwrap_or(1).max(1) as f32;
+    let gain = (29000. / peak).clamp(1., 8.);
+    let pcm: Vec<i16> = pcm.iter().map(|&s| (s as f32 * gain).clamp(-32767., 32767.) as i16).collect();
+    let pcm = &pcm[..];
+    let (_, code, _, prompt) = LANGS[LANG.load(Relaxed).min(LANGS.len() - 1)];
     let wav = std::env::temp_dir().join("capsule-voice.wav");
     let mut b = Vec::with_capacity(44 + pcm.len() * 2);
     let data = (pcm.len() * 2) as u32;
@@ -149,8 +180,8 @@ fn recognize(pcm: &[i16]) -> Result<String, String> {
     let threads = std::thread::available_parallelism().map(|n| n.get().min(8)).unwrap_or(4);
     use std::os::windows::process::CommandExt;
     let out = std::process::Command::new(d.join("whisper-cli.exe"))
-        .arg("-m").arg(d.join("ggml-small.bin")).arg("-f").arg(&wav)
-        .args(["-l", "auto", "-nt", "-np", "-t", &threads.to_string()])
+        .arg("-m").arg(d.join(MODEL_FILE)).arg("-f").arg(&wav)
+        .args(["-l", code, "--prompt", prompt, "-bs", "5", "-bo", "5", "-nt", "-np", "-t", &threads.to_string()])
         .creation_flags(NO_WINDOW).output().map_err(|_| "Не запустилось распознавание".to_string())?;
     let _ = std::fs::remove_file(&wav);
     let text = clean(&String::from_utf8_lossy(&out.stdout));

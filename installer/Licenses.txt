@@ -241,4 +241,4 @@ FFmpeg (GPL; build from https://github.com/yt-dlp/FFmpeg-Builds) — https://ffm
 QuickJS-ng (MIT) — https://github.com/quickjs-ng/quickjs
 ONNX Runtime (MIT) — https://github.com/microsoft/onnxruntime
 ISNet / DIS model "isnet-general-use" (Apache-2.0) — https://github.com/xuebinqin/DIS, ONNX build from https://github.com/danielgatis/rembg
-Whisper "small" model (MIT, OpenAI), ggml build — https://huggingface.co/ggerganov/whisper.cpp
+Whisper "large-v3-turbo" model (MIT, OpenAI), ggml build — https://huggingface.co/ggerganov/whisper.cpp
