@@ -51,6 +51,8 @@ pub enum Ev {
     DlPrep(f32, String),
     /// friends (p2p.rs)
     P2p(crate::p2p::PEv),
+    /// devices on the same Wi-Fi (lan.rs)
+    Lan(crate::lan::LEv),
     /// voice typing: 0 listening, 1 recognising
     Voice(u8),
     /// the words heard, or what went wrong (empty: nothing to say)

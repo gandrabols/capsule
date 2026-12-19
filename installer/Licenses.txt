@@ -244,3 +244,5 @@ QuickJS-ng (MIT) — https://github.com/quickjs-ng/quickjs
 ONNX Runtime (MIT) — https://github.com/microsoft/onnxruntime
 ISNet / DIS model "isnet-general-use" (Apache-2.0) — https://github.com/xuebinqin/DIS, ONNX build from https://github.com/danielgatis/rembg
 Whisper "small" model (MIT, OpenAI), ggml build — https://huggingface.co/ggerganov/whisper.cpp
+hyper, rustls, tokio-rustls, rcgen, socket2, netdev (MIT / Apache-2.0) — https://hyper.rs, https://github.com/rustls/rustls, https://github.com/rustls/rcgen
+LocalSend protocol (MIT, protocol description) — https://github.com/localsend/protocol

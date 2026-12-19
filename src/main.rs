@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod sfx; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod lan; mod sfx; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -33,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, lan_tx: std::sync::mpsc::Sender<lan::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -51,6 +51,8 @@ fn main() {
     if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--p2pbot").unwrap_or(false) { p2p::bot(&a[2]); return }
+    #[cfg(feature = "diag")]
+    if a.get(1).map(|s| s == "--lanbot").unwrap_or(false) { lan::bot(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--sfx").unwrap_or(false) { sfx::dump(&a[2]); return }
     #[cfg(feature = "diag")]
@@ -126,7 +128,11 @@ unsafe fn run() -> Result<()> {
     let p2p_tx = p2p::start(bus.clone());
     // friends on file: listen for them from the start
     if p2p::any() { let _ = p2p_tx.send(p2p::Cmd::Start); }
-    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, p2p_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    // nearby devices (LocalSend): always listening, so a phone on the same Wi-Fi can send right away
+    let alias = format!("{} · ПК", std::env::var("COMPUTERNAME").unwrap_or("ПК".into()).to_lowercase().split('-').next().unwrap_or("ПК"));
+    let lan_tx = lan::start(bus.clone(), alias.clone(), app.cfg.lan_mine.clone());
+    app.lan_alias = alias;
+    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, p2p_tx, lan_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
@@ -577,6 +583,14 @@ impl Ui {
                     Act::Beep => { let _ = windows::Win32::Media::Audio::PlaySoundW(w!("Notification.Looping.Alarm2"), None, windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC); }
                     Act::CatchKey(a) => keys::catch(a),
                     Act::P2p(c) => { let _ = self.p2p_tx.send(c); }
+                    Act::Lan(c) => { let _ = self.lan_tx.send(c); }
+                    // the clipboard to a nearby device: copied files go as files, text as a message
+                    Act::LanClip(k) => {
+                        let f = clip_files(self.hit);
+                        if !f.is_empty() { let _ = self.lan_tx.send(lan::Cmd::Send(k, f)); }
+                        else if let Some(t) = clip_text(self.hit).filter(|t| !t.trim().is_empty()) { let _ = self.lan_tx.send(lan::Cmd::Text(k, t)); }
+                        else { self.app.toast(Toast::Info(icons::CLIPBOARD, "В буфере нет текста или файлов".into()), 2.5); self.dirty = true; }
+                    }
                     Act::Sfx(s) => sfx::play(s),
                     // a file from a friend lands in the box, ready to be dragged anywhere
                     Act::ToBox(p) => { self.stash.add(vec![p]); self.stash.restore(); self.st_busy = true; self.save_stash(); }
@@ -750,6 +764,21 @@ fn is_browser(h: HWND) -> bool {
         let s = String::from_utf16_lossy(&b[..n as usize]).to_lowercase();
         let exe = s.rsplit('\\').next().unwrap_or("");
         ["chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "browser.exe", "arc.exe", "zen.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "chromium.exe"].contains(&exe)
+    }
+}
+/// Files copied in Explorer (Ctrl+C on files).
+fn clip_files(h: HWND) -> Vec<String> {
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    unsafe {
+        if IsClipboardFormatAvailable(15).is_err() || OpenClipboard(Some(h)).is_err() { return vec![] }
+        let mut v = vec![];
+        if let Ok(d) = GetClipboardData(15) {
+            let hd = HDROP(d.0);
+            let n = DragQueryFileW(hd, u32::MAX, None);
+            for i in 0..n.min(200) { let mut b = vec![0u16; 1024]; let k = DragQueryFileW(hd, i, Some(&mut b)); if k > 0 { v.push(String::from_utf16_lossy(&b[..k as usize])); } }
+        }
+        let _ = CloseClipboard();
+        v
     }
 }
 fn clip_text(h: HWND) -> Option<String> {

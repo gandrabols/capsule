@@ -9,7 +9,7 @@ pub fn run(a: &[String]) {
     let log = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")) { let _ = writeln!(f, "{m}"); } };
     let mut g = match Gfx::new(None, w, h, s) { Ok(g) => g, Err(e) => { log(format!("gfx: {e:?}")); return } };
     if let Ok((bw, bh, px)) = std::fs::read(&a[1]).map_err(|_| windows::core::Error::empty()).and_then(|b| media::decode(&b, 4000)) { if let Err(e) = g.set_backdrop_pixels(bw, bh, &px) { log(format!("bg {e:?}")); } }
-    let cfg = Cfg { keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
+    let cfg = Cfg { lan_mine: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
     let mut cfg = cfg; if a.get(3).map(|x| x == "mk").unwrap_or(false) { cfg.autohide = false; }
     let mut p = App::new(g, cfg, Links { media: None, audio: None, sys: None, desk: None });
     p.now = Now { y: 2026, mo: 12, d: 17, wd: 3, h: 22, mi: 9 };
@@ -151,6 +151,8 @@ pub fn run(a: &[String]) {
         p.toast(Toast::Msg("a".into(), "Ваня".into(), "Ты где? Мы уже у входа".into()), 100.); save(&mut p, "msg_short");
         p.toast(Toast::Msg("a".into(), "Мама".into(), "Не забудь купить хлеб и молоко по дороге домой, и позвони бабушке".into()), 100.); save(&mut p, "msg_long"); p.toast = None;
         p.set_open(false); p.demo_friends(false); p.set_open(true); p.go(Tab::Friends); p.demo_chat(); p.acts.clear(); save(&mut p, "chat");
+        p.set_open(false); p.demo_friends(false); p.set_open(true); p.go(Tab::Friends); p.demo_lan(false); p.acts.clear(); save(&mut p, "nearby");
+        p.set_open(false); p.fr_mode_reset(); p.demo_lan(true); p.set_open(false); save(&mut p, "nearby_ask"); p.asks.clear(); p.fr_mode_reset();
         p.set_open(false); p.demo_friends(false); for l in p.demo_edit() { log(l); } p.acts.clear(); save(&mut p, "edit_code");
         p.set_open(false); p.tr_open(""); p.paste("Bonjour, je voudrais réserver une table pour deux personnes ce soir vers vingt heures, si possible près de la fenêtre. Merci beaucoup et à bientôt !"); p.demo_tr_sel(); p.acts.clear(); save(&mut p, "tr_edit"); p.set_open(false);
         p.demo_drop(true, 3); save(&mut p, "drop_friend");

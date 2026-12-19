@@ -78,7 +78,7 @@ pub enum Focus { Search, Task, City, Note, Tr, Name, Code, Msg }
 pub enum Toast { Poke(String, u8), Msg(String, String, String), Volume, Device(String), Lang(String, String), Battery(bool), Info(Icon, String), TimerDone, Note(String), Tip(u8), Update(String), Saved(String, String), DlFail(String) }
 
 pub enum Act {
-    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), ToBox(String), Sfx(crate::sfx::Sfx), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
+    Open, Close, Launch(Item), Menu(String), DockMenu(String), PickDock, PickShelf(bool), Drag(String), Url(&'static str), Copy(String), Translate(u64, String), DlInfo(u64, String), DlStart(u64, String, crate::dl::Kind), DlCancel(u64), NoBg(u64, String), BgCancel(u64), CatchKey(Option<usize>), P2p(crate::p2p::Cmd), Lan(crate::lan::Cmd), LanClip(String), ToBox(String), Sfx(crate::sfx::Sfx), Reveal(String), UpdCheck, Update(String, String), RunUpdate(String), Repo, Lock, Theme, Icons, Autostart(bool), Capture, Quit, Beep, Save, Paste,
 }
 
 #[derive(Default)]
@@ -86,7 +86,7 @@ pub struct In { pub m: (f32, f32), pub inside: bool, pub down: bool, pub press: 
 
 struct Hit { over: bool, h: f32, p: f32, click: bool, held: bool }
 
-pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5], pub sounds: bool }
+pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 5], pub sounds: bool, pub lan_mine: Vec<(String, String)> }
 impl Cfg {
     fn path() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME).join("config.json") }
     /// settings from earlier versions, when the program was called Fuckin Island or Ostrov
@@ -109,6 +109,7 @@ impl Cfg {
             stash: v["stash"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
             stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true),
             keys: { let mut k = crate::keys::DEFAULTS; if let Some(a) = v["keys"].as_array() { for (i, x) in a.iter().take(5).enumerate() { if let Some(x) = x.as_u64() { k[i] = x as u32; } } } k },
+            lan_mine: v["lan_mine"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["a"].as_str().unwrap_or("").into()))).collect()).unwrap_or_default(),
             notes: v["notes"].as_array().map(|a| a.iter().filter_map(|t| Some((t["d"].as_str()?.into(), t["t"].as_str()?.into()))).collect()).unwrap_or_default(),
         }
     }
@@ -117,7 +118,8 @@ impl Cfg {
             "tasks": self.tasks.iter().map(|t| serde_json::json!({"t": t.0, "d": t.1})).collect::<Vec<_>>(), "shelf": self.shelf, "uses": self.uses, "timer_s": self.timer_s, "hid_icons": self.hid_icons,
             "dock": self.dock.as_ref().map(|d| d.iter().map(|t| serde_json::json!({"n": t.0, "p": t.1})).collect::<Vec<_>>()),
             "notes": self.notes.iter().map(|t| serde_json::json!({"d": t.0, "t": t.1})).collect::<Vec<_>>(),
-            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds});
+            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds,
+            "lan_mine": self.lan_mine.iter().map(|t| serde_json::json!({"k": t.0, "a": t.1})).collect::<Vec<_>>()});
         let p = Self::path();
         let _ = std::fs::create_dir_all(p.parent().unwrap());
         let tmp = p.with_extension("tmp");
@@ -148,7 +150,7 @@ pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring, mo: Motion,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, lan: Vec<crate::lan::Dev>, fr_mode: u8, pub lan_alias: String, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
@@ -240,7 +242,7 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.), mo: Motion::default(),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
@@ -254,6 +256,7 @@ impl App {
     pub fn event(&mut self, e: Ev) -> bool {
         match e {
             Ev::P2p(p) => { self.p2p_event(p); true }
+            Ev::Lan(e) => { self.lan_event(e); true }
             Ev::DlInfo(id, r) => { if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { match r { Ok((t, h)) => { if !t.is_empty() { d.title = t; } d.maxh = Some(h); if h == 0 && d.step < 2 { d.step = 2; d.sel = 0; } } Err(e) => d.err = e } } true }
             Ev::DlThumb(id, w, h, px) => {
                 if let Some(d) = self.dl.as_mut().filter(|d| d.id == id) { d.thumb = Some((w, h, px.clone())); d.bmp = None; }
@@ -379,7 +382,7 @@ impl App {
             return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Set => (760., 485.), Tab::Friends => (760., if self.fr_msg.is_some() { 500. } else { 422. }), _ => (760., 372.) } };
         }
         if self.dropping { return ([0., 0., 430., 600., 760.][self.zones().len()], 104.) }
-        if !self.asks.is_empty() && !self.toast_on() { return (460., 44.) }
+        if !self.asks.is_empty() && !self.toast_on() { return (if self.asks[0].kind == 2 { 540. } else { 460. }, 44.) }
         if self.toast_on() {
             return match &self.toast_last { Toast::Poke(..) => (330., 44.), Toast::Msg(_, w, t) => { let n = (w.chars().count() + t.chars().count()) as f32; if n > 48. { (520., 64.) } else { ((n * 7.4 + 96.).clamp(300., 520.), 44.) } } Toast::Info(_, s) => ((s.chars().count() as f32 * 7.2 + 72.).clamp(300., 520.), 42.), Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
@@ -650,11 +653,17 @@ impl App {
         self.msg_in.clear(); self.busy = true;
     }
     pub fn mouse(&self) -> (f32, f32) { self.inp.m }
-    pub fn p2p_send(&mut self, id: String, f: Vec<String>) { if !f.is_empty() { self.acts.push(Act::P2p(crate::p2p::Cmd::Send(id, f))); } self.fr_send.clear(); self.busy = true; }
+    pub fn p2p_send(&mut self, id: String, f: Vec<String>) {
+        if let Some(k) = id.strip_prefix("lan:") { if !f.is_empty() { self.acts.push(Act::Lan(crate::lan::Cmd::Send(k.to_string(), f))); } self.fr_send.clear(); self.busy = true; return }
+        if !f.is_empty() { self.acts.push(Act::P2p(crate::p2p::Cmd::Send(id, f))); } self.fr_send.clear(); self.busy = true; }
     fn p2p_event(&mut self, e: crate::p2p::PEv) {
         use crate::p2p::PEv;
         match e {
-            PEv::Me(n, set) => { self.me = n.clone(); if !set { self.naming = true; self.name_in = n; } }
+            PEv::Me(n, set) => {
+                self.me = n.clone(); if !set { self.naming = true; self.name_in = n.clone(); }
+                // the name nearby devices see: the one friends see, plus where it is
+                let a = format!("{n} · ПК"); if set && a != self.lan_alias { self.lan_alias = a.clone(); self.acts.push(Act::Lan(crate::lan::Cmd::Alias(a))); }
+            }
             PEv::Friends(f) => { self.friends = f; if !self.friends.is_empty() { self.p2p_on = true; } }
             PEv::Code(c) => { self.fr_code = Some(c.clone()); self.acts.push(Act::Copy(c)); self.toast(Toast::Info(icons::COPY, "Код скопирован — отправь его другу".into()), 3.5); }
             PEv::Request(k, who) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.retain(|a| a.key != k); self.asks.push(Ask { kind: 0, key: k, fid: 0, who, what: "хочет в друзья".into() }); self.toast = None; }
@@ -685,10 +694,88 @@ impl App {
         }
         self.busy = true;
     }
+    fn lan_event(&mut self, e: crate::lan::LEv) {
+        use crate::lan::LEv;
+        match e {
+            LEv::Devs(v) => { self.lan = v; }
+            LEv::Ask(id, who, what) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.push(Ask { kind: 2, key: id, fid: 0, who, what }); self.toast = None; }
+            LEv::Text(who, t) => { self.acts.push(Act::Copy(t)); self.toast(Toast::Info(icons::COPY, format!("Текст с «{who}» в буфере — Ctrl+V")), 3.5); }
+            LEv::Prog(fid, title, p, _in) => {
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
+                else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, thumb: None, bmp: None }); }
+            }
+            LEv::Sent(fid, _) => { self.jobs.retain(|j| j.id != fid); }
+            LEv::Got(fid, path) => {
+                self.jobs.retain(|j| j.id != fid);
+                if !path.is_empty() {
+                    let t = std::path::Path::new(&path).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.acts.push(Act::ToBox(path.clone()));
+                    self.saved_lbl = "Получено"; self.toast(Toast::Saved(t, path), 5.);
+                }
+            }
+            LEv::Info(s) => self.toast(Toast::Info(icons::WIFI, s), 3.5),
+            LEv::Fail(s) => self.toast(Toast::DlFail(s), 4.5),
+        }
+        self.busy = true;
+    }
+    /// Devices on the same Wi-Fi: mine first. Drop files on one to send; the clipboard button sends what's copied.
+    fn nearby(&mut self, rt: R, y0: f32) {
+        let blue = rgb(0x64D2FF); let gold = rgb(0xFFD60A);
+        self.fr_rows.clear();
+        let foot = format!("Этот ПК виден как «{}»", if self.lan_alias.is_empty() { "ПК" } else { &self.lan_alias });
+        if self.lan.is_empty() {
+            self.g.icon(icons::WIFI, rt.cx(), y0 + 80., 34., T3, 1.6, false);
+            self.g.text("Рядом никого", r(rt.x, y0 + 110., rt.w, 22.), F::Med, 14., T2, Al::C);
+            self.g.text("Открой LocalSend на телефоне или Маке\nв этой же Wi-Fi сети — они появятся здесь", r(rt.x + 16., y0 + 136., rt.w - 32., 40.), F::Reg, 12., T3, Al::C);
+            self.g.text("LocalSend бесплатный: App Store, Google Play, localsend.org", r(rt.x + 16., y0 + 184., rt.w - 32., 18.), F::Reg, 11., T3, Al::C);
+        }
+        let mut y = y0; let mut act: Option<(String, u8)> = None;
+        for (i, d) in self.lan.clone().into_iter().enumerate() {
+            if y + 40. > rt.bottom() - 46. { break }
+            let row = r(rt.x + 8., y, rt.w - 16., 40.); y += 44.;
+            self.fr_rows.push((format!("lan:{}", d.key), row));
+            let h = self.hit(id("lan", i), row);
+            let hot = h.over && (self.dropping || !self.fr_send.is_empty());
+            self.g.rrect(row, 14., if hot { blue.a(0.22) } else { white(0.05 * h.h) });
+            let col = if d.online { T1 } else { T3 };
+            self.g.icon(if d.phone { icons::SMARTPHONE } else { icons::LAPTOP }, row.x + 22., row.cy(), 17., col, 1.8, false);
+            let sub = if !d.online { "не в сети".to_string() } else if !d.ok { "не проверено".to_string() } else if d.mine { "моё".to_string() } else { d.model.clone() };
+            self.g.text(&d.alias, r(row.x + 44., row.y + 4., row.w - 44. - 84., 18.), F::Med, 13.5, col, Al::L);
+            self.g.text(&sub, r(row.x + 44., row.y + 21., row.w - 44. - 84., 15.), F::Reg, 11., T3, Al::L);
+            if !self.fr_send.is_empty() { if h.click { act = Some((d.key.clone(), 9)); } continue }
+            let sb = r(row.right() - 72., row.cy() - 14., 28., 28.); let hs = self.hit(id("lanst", i), sb);
+            self.g.circle(sb.cx(), sb.cy(), 14., if d.mine { gold.a(0.18 + 0.12 * hs.h) } else { white(0.05 + 0.1 * hs.h) });
+            self.g.icon(icons::STAR, sb.cx(), sb.cy(), 14., if d.mine { gold } else { T2.a(0.6 + 0.4 * hs.h) }, 1.8, false);
+            if hs.click { act = Some((d.key.clone(), if d.mine { 0 } else { 1 })); }
+            let cb = r(row.right() - 38., row.cy() - 14., 28., 28.); let hc = self.hit(id("lancb", i), cb);
+            self.g.circle(cb.cx(), cb.cy(), 14., blue.a(0.12 + 0.2 * hc.h)); self.g.icon(icons::CLIPBOARD, cb.cx(), cb.cy(), 14., T1.a(0.7 + 0.3 * hc.h), 1.8, false);
+            if hc.click { act = Some((d.key.clone(), 2)); }
+            if hc.over || hs.over { let t = if hc.over { "Отправить буфер обмена" } else if d.mine { "Убрать из моих" } else { "Моё устройство — без вопросов" }; self.g.text(t, r(row.x + 44., row.y + 21., row.w - 44. - 84., 15.), F::Reg, 11., blue, Al::L); }
+        }
+        if !self.lan.is_empty() { self.g.text("Перетащи файл на устройство, чтобы отправить", r(rt.x + 12., rt.bottom() - 42., rt.w - 24., 18.), F::Reg, 11., T3, Al::C); }
+        self.g.text(&foot, r(rt.x + 12., rt.bottom() - 25., rt.w - 24., 18.), F::Reg, 11., T3, Al::C);
+        if let Some((k, a)) = act {
+            match a {
+                9 => { let f = std::mem::take(&mut self.fr_send); self.acts.push(Act::Lan(crate::lan::Cmd::Send(k, f))); }
+                2 => self.acts.push(Act::LanClip(k)),
+                on => {
+                    let on = on == 1;
+                    if let Some(d) = self.lan.iter_mut().find(|d| d.key == k) {
+                        if on && !d.ok { self.toast(Toast::Info(icons::STAR, "Устройство ещё не проверено — отправь на него что-нибудь, и отметь снова".into()), 4.); return }
+                        d.mine = on;
+                        self.cfg.lan_mine.retain(|x| x.0 != k);
+                        if on { self.cfg.lan_mine.push((k.clone(), d.alias.clone())); }
+                    }
+                    self.acts.push(Act::Lan(crate::lan::Cmd::Mine(k, on))); self.acts.push(Act::Save);
+                }
+            }
+        }
+    }
     /// A yes or no to the first question in the pill.
     fn ask_answer(&mut self, yes: bool) {
         if self.asks.is_empty() { return }
         let a = self.asks.remove(0);
+        if a.kind == 2 { self.acts.push(Act::Lan(crate::lan::Cmd::Answer(a.key, yes))); self.busy = true; return }
         self.acts.push(Act::P2p(if a.kind == 0 { crate::p2p::Cmd::Answer(a.key, yes) } else { crate::p2p::Cmd::Take(a.fid, yes) }));
         self.busy = true;
     }
@@ -763,18 +850,32 @@ impl App {
         // friends
         let rt = r(b.x + 384., b.y, 340., b.h); self.tile(rt);
         let n = self.friends.len();
-        if self.fr_send.is_empty() {
-            self.g.text("Друзья", r(rt.x + 18., rt.y + 12., 200., 24.), F::Semi, 15., T1, Al::L);
-            if n > 0 { self.g.text(&format!("{n}"), r(rt.right() - 60., rt.y + 12., 42., 24.), F::Med, 13., T2, Al::R); }
-        } else {
+        // two lists in one place: friends anywhere, devices on this Wi-Fi
+        for (k, t) in ["Друзья", "Рядом"].iter().enumerate() {
+            let w = self.g.width(t, F::Semi, 13.5) + 26.;
+            let px = r(rt.x + 10. + k as f32 * 92., rt.y + 10., w, 28.); let h = self.hit(id("frm", k), px);
+            let on = self.fr_mode as usize == k;
+            self.g.rrect(px, 14., white(if on { 0.14 } else { 0.04 * h.h }));
+            self.g.text(t, px, F::Semi, 13.5, if on { T1 } else { T2 }, Al::C);
+            if h.click && !on { self.fr_mode = k as u8; self.fr_msg = None; if k == 1 { self.acts.push(Act::Lan(crate::lan::Cmd::Scan)); } }
+        }
+        if self.fr_mode == 0 && n > 0 { self.g.text(&format!("{n}"), r(rt.right() - 60., rt.y + 12., 42., 24.), F::Med, 13., T2, Al::R); }
+        if self.fr_mode == 1 {
+            let rb = r(rt.right() - 40., rt.y + 10., 28., 28.); let h = self.hit(id("lanre", 0), rb);
+            self.g.circle(rb.cx(), rb.cy(), 13., white(0.04 + 0.1 * h.h)); self.g.icon(icons::ROTATE_CCW, rb.cx(), rb.cy(), 13., T2, 1.8, false);
+            if h.click { self.acts.push(Act::Lan(crate::lan::Cmd::Scan)); }
+        }
+        let mut y0 = rt.y + 46.;
+        if !self.fr_send.is_empty() {
             let f0 = std::path::Path::new(&self.fr_send[0]).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let t = if self.fr_send.len() > 1 { format!("Кому отправить {f0} и ещё {}?", self.fr_send.len() - 1) } else { format!("Кому отправить {f0}?") };
-            self.g.text(&t, r(rt.x + 18., rt.y + 12., rt.w - 64., 24.), F::Semi, 13., blue, Al::L);
-            let xb = r(rt.right() - 40., rt.y + 10., 28., 28.); let h = self.hit(id("frx", 0), xb);
+            self.g.text(&t, r(rt.x + 18., y0 - 2., rt.w - 64., 24.), F::Semi, 13., blue, Al::L);
+            let xb = r(rt.right() - 40., y0 - 4., 28., 28.); let h = self.hit(id("frx", 0), xb);
             self.g.circle(xb.cx(), xb.cy(), 13., white(0.10 + 0.1 * h.h)); self.g.icon(icons::X, xb.cx(), xb.cy(), 13., T1, 2., false);
             if h.click { self.fr_send.clear(); }
+            y0 += 30.;
         }
-        let y0 = rt.y + 46.;
+        if self.fr_mode == 1 { self.nearby(rt, y0); return }
         if n == 0 {
             self.g.icon(icons::USERS, rt.cx(), y0 + 90., 34., T3, 1.6, false);
             self.g.text("Пока никого", r(rt.x, y0 + 120., rt.w, 22.), F::Med, 14., T2, Al::C);
@@ -1100,6 +1201,20 @@ impl App {
         self.fr_msg = Some("a".into()); self.focus = Focus::Msg; self.msg_in = "Конечно, возьму обе".into(); self.ed = Ed::default(); self.ed_sync();
         self.ed.caret = 9; self.ed.anchor = 17;
     }
+    /// Nearby devices: my phone and Mac, a stranger's laptop; one asking to send.
+    pub fn demo_lan(&mut self, ask: bool) {
+        use crate::lan::Dev;
+        self.lan = vec![
+            Dev { key: "A".into(), alias: "Pixel 8 Хасана".into(), model: "Google".into(), phone: true, ok: true, mine: true, online: true },
+            Dev { key: "B".into(), alias: "MacBook Air".into(), model: "macOS".into(), phone: false, ok: true, mine: true, online: false },
+            Dev { key: "C".into(), alias: "Juicy Mango".into(), model: "Samsung".into(), phone: true, ok: true, mine: false, online: true },
+            Dev { key: "D".into(), alias: "DESKTOP-7Q2 · ПК".into(), model: "Windows".into(), phone: false, ok: false, mine: false, online: true },
+        ];
+        self.lan_alias = "Хасан · ПК".into(); self.fr_mode = 1;
+        self.asks.clear();
+        if ask { self.asks.push(Ask { kind: 2, key: "x".into(), fid: 0, who: "Juicy Mango".into(), what: "кидает 3 файла · 12 МБ".into() }); }
+    }
+    pub fn fr_mode_reset(&mut self) { self.fr_mode = 0; }
     pub fn demo_tr_sel(&mut self) { self.ed_sync(); self.ed.anchor = 9; self.ed.caret = 33; }
     pub fn demo_naming(&mut self) { self.friends.clear(); self.naming = true; self.name_in = "Admin".into(); self.focus = Focus::Name; }
     /// Self-check: a made-up download, its picture included.
