@@ -176,6 +176,7 @@ impl App {
     fn from_page(&mut self, v: Value) {
         match v["t"].as_str().unwrap_or("") {
             "close" => { self.items.clear(); self.hide_box(); }
+            "drag" => { if let Some((w, _)) = &self.boxw { let _ = w.drag_window(); } self.by_shake = false; }
             "rm" => { if let Some(i) = v["i"].as_u64() { if (i as usize) < self.items.len() { self.items.remove(i as usize); } } if self.items.is_empty() && self.by_shake { self.hide_box(); } else { self.render(); } }
             "open" => { if let Some(p) = v["i"].as_u64().and_then(|i| self.items.get(i as usize)) { let _ = std::process::Command::new("open").arg(p).spawn(); } }
             "send" => {
@@ -229,9 +230,9 @@ impl App {
 const PAGE: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;cursor:default}
 html,body{background:transparent;height:100%;font:13px -apple-system,BlinkMacSystemFont,sans-serif;color:#f5f5f7;overflow:hidden}
-#c{position:absolute;inset:0;border-radius:18px;border:1px solid rgba(255,255,255,.14);display:flex;flex-direction:column;padding:12px;transition:border-color .2s,box-shadow .2s}
+#c{position:absolute;inset:0;border-radius:18px;border:1px solid rgba(255,255,255,.16);background:rgba(30,30,34,.92);display:flex;flex-direction:column;padding:12px;transition:border-color .2s,box-shadow .2s}
 #c.over{border-color:rgba(100,210,255,.9);box-shadow:inset 0 0 0 1px rgba(100,210,255,.5)}
-h1{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;height:28px}
+h1{font-size:14px;font-weight:600;display:flex;align-items:center;gap:8px;height:28px;cursor:grab}
 h1 .n{color:rgba(255,255,255,.45);font-weight:500}
 h1 .x{margin-left:auto;width:26px;height:26px;border-radius:13px;background:rgba(255,255,255,.1);display:grid;place-items:center;font-size:12px}
 h1 .x:hover{background:#ff453a}
@@ -267,6 +268,8 @@ function draw(){
  c.innerHTML=h}
 function tog(i){sel.has(i)?sel.delete(i):sel.add(i);draw()}
 function send(k){post({t:'send',dev:k,files:sel.size&&sel.size<S.items.length?[...sel]:[]});sel.clear()}
+// drag the box by its top or empty space
+document.addEventListener('mousedown',e=>{if(e.button===0&&(e.target.id==='c'||e.target.id==='e'||e.target.tagName==='H1'||e.target.id==='g'))post({t:'drag'})});
 draw();
 </script></body></html>"#;
 
