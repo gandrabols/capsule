@@ -31,7 +31,7 @@ dependencies = [
 
 [[package]]
 name = "ostrov"
-version = "2.9.1"
+version = "3.0.0"
 dependencies = [
  "miniz_oxide",
  "serde_json",
