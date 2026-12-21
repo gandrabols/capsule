@@ -24,6 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_SHOWUP: u32 = WM_APP + 2;
 const WM_DESK: u32 = WM_APP + 3;
+const WM_TRAY: u32 = WM_APP + 10;
 pub const NAME: &str = "Capsule";
 const WNAME: PCWSTR = w!("Capsule");
 // window class and mutex keep their first names so a new version can find and close an old one
@@ -154,13 +155,14 @@ unsafe fn run() -> Result<()> {
     #[cfg(feature = "diag")] diag(&format!("dropreg {_rd:?}"));
     let _ = ShowWindow(view, SW_SHOWNOACTIVATE);
     let _ = ShowWindow(hit, SW_SHOWNOACTIVATE);
+    tray_add(hi, hit);
     u.tick();
     // the first start: a short tour of what the island can do
     if fresh { u.app.tour_start(); u.app.cfg.save(); }
     let mut m = MSG::default();
     loop {
         while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-            if m.message == WM_QUIT { return Ok(()) }
+            if m.message == WM_QUIT { tray_del(hit); return Ok(()) }
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
@@ -860,7 +862,23 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_DISPLAYCHANGE | WM_DPICHANGED => { u.rebuild(); }
             WM_PAINT => { let _ = ValidateRect(Some(h), None); }
             WM_ERASEBKGND => return LRESULT(1),
-            WM_CLOSE | WM_ENDSESSION => { u.app.cfg.save(); if m == WM_CLOSE { PostQuitMessage(0); } }
+            WM_TRAY => {
+                let ev = (l.0 & 0xFFFF) as u32;
+                if ev == WM_LBUTTONUP {
+                    u.app.hidden = false;
+                    u.app.set_open(!u.app.open);
+                    u.acts();
+                    u.dirty = true;
+                } else if ev == WM_RBUTTONUP {
+                    match tray_menu(h) {
+                        1 => { u.app.hidden = false; u.app.set_open(true); u.acts(); u.dirty = true; }
+                        2 => { u.app.hidden = false; u.app.set_open(true); u.app.go(Tab::Set); u.acts(); u.dirty = true; }
+                        3 => { u.app.cfg.save(); tray_del(h); PostQuitMessage(0); }
+                        _ => {}
+                    }
+                }
+            }
+            WM_CLOSE | WM_ENDSESSION => { u.app.cfg.save(); tray_del(h); if m == WM_CLOSE { PostQuitMessage(0); } }
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -898,4 +916,56 @@ fn taskbar_back() {
 
 extern "system" fn probe_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { if m == WM_MOUSEACTIVATE { return LRESULT(MA_NOACTIVATE as isize) } DefWindowProcW(h, m, w, l) }
+}
+
+fn tray_add(hi: HINSTANCE, hwnd: HWND) {
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let mut nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+            uCallbackMessage: WM_TRAY,
+            hIcon: LoadIconW(Some(hi), PCWSTR(1 as *const u16)).unwrap_or_else(|_| LoadIconW(None, IDI_APPLICATION).unwrap_or_default()),
+            ..Default::default()
+        };
+        let tip = wide("Capsule");
+        let n = tip.len().min(nid.szTip.len());
+        nid.szTip[..n].copy_from_slice(&tip[..n]);
+        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    }
+}
+
+fn tray_del(hwnd: HWND) {
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            ..Default::default()
+        };
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+    }
+}
+
+fn tray_menu(hwnd: HWND) -> i32 {
+    unsafe {
+        let Ok(m) = CreatePopupMenu() else { return 0 };
+        let t1 = wide("Открыть Capsule");
+        let t2 = wide("Настройки");
+        let t3 = wide("Выйти");
+        let _ = AppendMenuW(m, MF_STRING, 1, PCWSTR(t1.as_ptr()));
+        let _ = AppendMenuW(m, MF_STRING, 2, PCWSTR(t2.as_ptr()));
+        let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
+        let _ = AppendMenuW(m, MF_STRING, 3, PCWSTR(t3.as_ptr()));
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let _ = SetForegroundWindow(hwnd);
+        let cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, p.x, p.y, None, hwnd, None).0;
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(m);
+        cmd
+    }
 }

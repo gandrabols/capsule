@@ -151,7 +151,7 @@ pub struct App {
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring, mo: Motion,
     pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, lan: Vec<crate::lan::Dev>, fr_mode: u8, pub lan_alias: String, pub drop_pics: bool, catching: Option<usize>, pub voice: Option<u8>, voice_lv: Vec<f32>, saved_lbl: &'static str,
-    hover_since: Option<Instant>, peek: bool,
+    hover_since: Option<Instant>, peek: bool, job_info: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
     scroll: (f32, f32), cat: Option<Cat>, sel: usize, pub search: String, pub focus: Focus, task_in: String, city_in: String,
@@ -207,7 +207,7 @@ pub fn wicon(code: i32, day: bool) -> (Icon, Col, &'static str) {
 /// A video link waiting for a choice: video or audio, then quality or format.
 pub struct DlPick { pub id: u64, pub url: String, pub title: String, pub maxh: Option<u32>, pub err: String, pub step: u8, pub sel: usize, pub thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
 /// A download on its way.
-pub struct Job { pub id: u64, pub title: String, pub kind: crate::dl::Kind, pub p: f32, pub st: u8, thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
+pub struct Job { pub id: u64, pub title: String, pub kind: crate::dl::Kind, pub p: f32, pub st: u8, pub src: u8, thumb: Option<(u32, u32, Vec<u8>)>, bmp: Option<ID2D1Bitmap1> }
 /// The first-start tips: icon, what, how.
 const TIPS: [(Icon, &str, &str); 4] = [
     (icons::HOUSE, "Alt + Q — открыть остров", "плеер, рабочий стол, поиск и всё остальное"),
@@ -219,6 +219,7 @@ const TIPS: [(Icon, &str, &str); 4] = [
 /// "14 МБ"
 fn human(b: u64) -> String { let f = b as f64; if f >= 1e9 { format!("{:.1} ГБ", f / 1e9) } else if f >= 1e6 { format!("{:.0} МБ", f / 1e6) } else if f >= 1e3 { format!("{:.0} КБ", f / 1e3) } else { format!("{b} Б") } }
 /// A question from a friend that waits for a yes or no in the pill: a friend request (kind 0, by key) or a file (kind 1, by id).
+#[derive(Clone)]
 pub struct Ask { kind: u8, key: String, fid: u64, who: String, what: String }
 /// Shortcuts of the program in front, laid out in columns.
 pub struct Cheat { pub name: String, groups: crate::cheat::Groups, h: f32, scroll: f32 }
@@ -242,7 +243,7 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.), mo: Motion::default(),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), drop_pics: false, catching: None, voice: None, voice_lv: vec![0.; 28], saved_lbl: "Скачано", hover_since: None, peek: false, job_info: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
@@ -339,7 +340,7 @@ impl App {
         if self.catching.take().is_some() { self.acts.push(Act::CatchKey(None)); }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
         if o {
-            self.toast = None; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.dl = None; self.cheat = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
+            self.toast = None; self.job_info = false; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.dl = None; self.cheat = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
             self.icons_on = desk::icons_visible();
             if self.tab == Tab::Set { self.tab = Tab::Home; }
             self.tt.v = 1.; self.tt.t = 1.;
@@ -387,7 +388,7 @@ impl App {
             return match &self.toast_last { Toast::Poke(..) => (330., 44.), Toast::Msg(_, w, t) => { let n = (w.chars().count() + t.chars().count()) as f32; if n > 48. { (520., 64.) } else { ((n * 7.4 + 96.).clamp(300., 520.), 44.) } } Toast::Info(_, s) => ((s.chars().count() as f32 * 7.2 + 72.).clamp(300., 520.), 42.), Toast::TimerDone => (340., 56.), Toast::Note(_) => (420., 46.), Toast::Tip(_) => (480., 66.), Toast::Update(_) => (360., 44.), Toast::Saved(..) => (460., 44.), Toast::DlFail(_) => (380., 44.), Toast::Volume => (270., 42.), Toast::Lang(..) => (176., 40.), _ => (300., 42.) };
         }
         if let Some(v) = self.voice { return (if v == 0 { 280. } else { 230. }, 40.) }
-        if !self.jobs.is_empty() || self.prep.is_some() { return (380., 40.) }
+        if !self.jobs.is_empty() || self.prep.is_some() { return if self.job_info && !self.jobs.is_empty() { (420., 68.) } else { (380., 40.) } }
         if self.peek && self.media_c() { return (376., 72.) }
         let hv = if self.inp.inside { (10., 4.) } else { (0., 0.) };
         let b = if self.media_c() { 252. } else if self.weather.ok { 158. } else { 150. };
@@ -677,8 +678,8 @@ impl App {
             }
             PEv::Said(id) => { if let Some(l) = self.chat.get_mut(&id).and_then(|v| v.iter_mut().rev().find(|l| l.mine && !l.ok)) { l.ok = true; } }
             PEv::Prog(fid, title, p, _in) => {
-                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
-                else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, thumb: None, bmp: None }); }
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; j.src = 1; }
+                else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, src: 1, thumb: None, bmp: None }); }
             }
             PEv::Sent(fid, _) => { self.jobs.retain(|j| j.id != fid); }
             PEv::Got(fid, path) => {
@@ -701,8 +702,8 @@ impl App {
             LEv::Ask(id, who, what) => { self.sfx(crate::sfx::Sfx::Ask); self.mo.emote(Emote::Hop); self.asks.push(Ask { kind: 2, key: id, fid: 0, who, what }); self.toast = None; }
             LEv::Text(who, t) => { self.acts.push(Act::Copy(t)); self.toast(Toast::Info(icons::COPY, format!("Текст с «{who}» в буфере — Ctrl+V")), 3.5); }
             LEv::Prog(fid, title, p, _in) => {
-                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; }
-                else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, thumb: None, bmp: None }); }
+                if let Some(j) = self.jobs.iter_mut().find(|j| j.id == fid) { j.p = p; j.title = title; j.st = 1; j.src = 2; }
+                else { self.jobs.push(Job { id: fid, title, kind: crate::dl::Kind::P2p, p, st: 1, src: 2, thumb: None, bmp: None }); }
             }
             LEv::Sent(fid, _) => { self.jobs.retain(|j| j.id != fid); }
             LEv::Got(fid, path) => {
@@ -771,9 +772,10 @@ impl App {
         }
     }
     /// A yes or no to the first question in the pill.
-    fn ask_answer(&mut self, yes: bool) {
-        if self.asks.is_empty() { return }
-        let a = self.asks.remove(0);
+    fn ask_answer(&mut self, yes: bool) { self.ask_answer_idx(0, yes); }
+    fn ask_answer_idx(&mut self, idx: usize, yes: bool) {
+        if idx >= self.asks.len() { return }
+        let a = self.asks.remove(idx);
         if a.kind == 2 { self.acts.push(Act::Lan(crate::lan::Cmd::Answer(a.key, yes))); self.busy = true; return }
         self.acts.push(Act::P2p(if a.kind == 0 { crate::p2p::Cmd::Answer(a.key, yes) } else { crate::p2p::Cmd::Take(a.fid, yes) }));
         self.busy = true;
@@ -850,9 +852,10 @@ impl App {
         let rt = r(b.x + 384., b.y, 340., b.h); self.tile(rt);
         let n = self.friends.len();
         // two lists in one place: friends anywhere, devices on this Wi-Fi
-        for (k, t) in ["Друзья", "Рядом"].iter().enumerate() {
+        let f_lbl = if !self.asks.is_empty() { format!("Друзья ({})", self.asks.len()) } else { "Друзья".into() };
+        for (k, t) in [f_lbl.as_str(), "Рядом"].iter().enumerate() {
             let w = self.g.width(t, F::Semi, 13.5) + 26.;
-            let px = r(rt.x + 10. + k as f32 * 92., rt.y + 10., w, 28.); let h = self.hit(id("frm", k), px);
+            let px = r(rt.x + 10. + k as f32 * if !self.asks.is_empty() { 112. } else { 92. }, rt.y + 10., w, 28.); let h = self.hit(id("frm", k), px);
             let on = self.fr_mode as usize == k;
             self.g.rrect(px, 14., white(if on { 0.14 } else { 0.04 * h.h }));
             self.g.text(t, px, F::Semi, 13.5, if on { T1 } else { T2 }, Al::C);
@@ -875,7 +878,31 @@ impl App {
             y0 += 30.;
         }
         if self.fr_mode == 1 { self.nearby(rt, y0); return }
-        if n == 0 {
+        if !self.asks.is_empty() {
+            let mut ans: Option<(usize, bool)> = None;
+            let asks_snap = self.asks.clone();
+            for (ai, a) in asks_snap.into_iter().enumerate() {
+                if y0 + 44. > rt.bottom() - 36. { break }
+                let row = r(rt.x + 8., y0, rt.w - 16., 42.); y0 += 46.;
+                self.g.rrect(row, 14., rgb(0x34C759).a(0.10));
+                self.avatar(&a.who, row.x + 22., row.cy(), 13.);
+                let sub = if a.kind == 1 { format!("кидает {}", a.what) } else { a.what.clone() };
+                self.g.text(&a.who, r(row.x + 42., row.y + 4., row.w - 118., 17.), F::Semi, 12.5, T1, Al::L);
+                self.g.text(&sub, r(row.x + 42., row.y + 21., row.w - 118., 16.), F::Reg, 11., T2, Al::L);
+                let yb = r(row.right() - 68., row.cy() - 13., 26., 26.);
+                let nb = r(row.right() - 36., row.cy() - 13., 26., 26.);
+                let hy = self.hit(id("asky", ai), yb);
+                let hn = self.hit(id("askn", ai), nb);
+                self.g.circle(yb.cx(), yb.cy(), 12.5, rgb(0x34C759).a(0.24 + 0.18 * hy.h));
+                self.g.icon(icons::CHECK, yb.cx(), yb.cy(), 13., rgb(0x34C759), 2.3, false);
+                self.g.circle(nb.cx(), nb.cy(), 12.5, white(0.10 + 0.10 * hn.h));
+                self.g.icon(icons::X, nb.cx(), nb.cy(), 12., T1, 2.1, false);
+                if hy.click { ans = Some((ai, true)); }
+                else if hn.click { ans = Some((ai, false)); }
+            }
+            if let Some((ai, yes)) = ans { self.ask_answer_idx(ai, yes); }
+        }
+        if n == 0 && self.asks.is_empty() {
             self.g.icon(icons::USERS, rt.cx(), y0 + 90., 34., T3, 1.6, false);
             self.g.text("Пока никого", r(rt.x, y0 + 120., rt.w, 22.), F::Med, 14., T2, Al::C);
             self.g.text("Создай код слева и отправь его другу.\nКогда он его вставит — примешь запрос.", r(rt.x + 20., y0 + 146., rt.w - 40., 40.), F::Reg, 12., T3, Al::C);
@@ -1058,7 +1085,7 @@ impl App {
         match kind {
             None => { d.step = if i == 0 { 1 } else { 2 }; d.sel = 0; }
             Some(k) => {
-                let j = Job { id: d.id, title: d.title.clone(), kind: k, p: 0., st: 0, thumb: d.thumb.clone(), bmp: None };
+                let j = Job { id: d.id, title: d.title.clone(), kind: k, p: 0., st: 0, src: 0, thumb: d.thumb.clone(), bmp: None };
                 self.acts.push(Act::DlStart(d.id, d.url.clone(), k));
                 self.jobs.push(j); self.dl = None; self.set_open(false);
             }
@@ -1130,16 +1157,31 @@ impl App {
     }
     fn jobpill(&mut self, rc: R) {
         let cy = rc.cy(); let blue = rgb(0x64D2FF);
-        let th = r(rc.x + 7., rc.y + 6., (rc.h - 12.) * 16. / 9., rc.h - 12.);
-        let (title, p, st, more) = if let Some(j) = self.jobs.first_mut() {
+        let expanded = self.job_info && !self.jobs.is_empty();
+        let th_h = if expanded { 44. } else { rc.h - 12. };
+        let th_y = rc.y + if expanded { 12. } else { 6. };
+        let th = r(rc.x + 8., th_y, th_h * 16. / 9., th_h);
+        let (title, p, st, more, kind_lbl, src) = if let Some(j) = self.jobs.first_mut() {
             if j.bmp.is_none() { if let Some((w, h, px)) = &j.thumb { j.bmp = self.g.bitmap(*w, *h, px); } }
-            if let Some(b) = j.bmp.clone() { self.g.image(&b, th, 7., true, 1.); } else { self.g.rrect(th, 7., white(0.10)); self.g.icon(icons::DOWNLOAD, th.cx(), cy, 14., T2, 1.8, false); }
+            if let Some(b) = j.bmp.clone() { self.g.image(&b, th, 7., true, 1.); } else { self.g.rrect(th, 7., white(0.10)); self.g.icon(icons::DOWNLOAD, th.cx(), th.cy(), 14., T2, 1.8, false); }
             let (t, p, st) = match &self.prep { Some((pp, s)) if j.st == 0 => (s.clone(), *pp, 1), _ => (j.title.clone(), j.p, j.st) };
-            (t, p, st, self.jobs.len() - 1)
-        } else if let Some((pp, s)) = &self.prep { self.g.rrect(th, 7., white(0.10)); self.g.icon(icons::DOWNLOAD, th.cx(), cy, 14., T2, 1.8, false); (s.clone(), *pp, 1, 0) } else { return };
+            let kl = match j.src { 1 => "Друзья (P2P)", 2 => "Локальная сеть", _ => j.kind.label() };
+            let jsrc = j.src;
+            (t, p, st, self.jobs.len() - 1, kl, jsrc)
+        } else if let Some((pp, s)) = &self.prep { self.g.rrect(th, 7., white(0.10)); self.g.icon(icons::DOWNLOAD, th.cx(), th.cy(), 14., T2, 1.8, false); (s.clone(), *pp, 1, 0, "Подготовка", 0) } else { return };
         let x = th.right() + 10.;
         let right = rc.right() - 44. - if more > 0 { 26. } else { 0. };
-        self.g.text(&title, r(x, rc.y, right - x, rc.h), F::Med, 13., T1, Al::L);
+        if expanded {
+            let pct = (p.clamp(0., 1.) * 100.).round() as i32;
+            let stage = if st == 0 { "Подготовка…" } else if st == 2 { "Сборка файла…" } else if src > 0 { "Передача…" } else { "Загрузка…" };
+            self.g.text(&title, r(x, rc.y + 11., right - x, 20.), F::Semi, 13., T1, Al::L);
+            self.g.text(&format!("{kind_lbl} · {stage} {pct}%"), r(x, rc.y + 32., right - x, 17.), F::Reg, 11.5, T2, Al::L);
+            let pb = r(x, rc.bottom() - 11., (right - x).max(10.), 3.);
+            self.g.rrect(pb, 1.5, white(0.14));
+            self.g.rrect(r(pb.x, pb.y, pb.w * p.clamp(0.02, 1.), 3.), 1.5, blue);
+        } else {
+            self.g.text(&title, r(x, rc.y, right - x, rc.h), F::Med, 13., T1, Al::L);
+        }
         if more > 0 { self.g.text(&format!("+{more}"), r(right + 2., rc.y, 24., rc.h), F::Semi, 12., T2, Al::C); }
         let (rx, hover) = (rc.right() - 22., self.inp.inside && self.inp.m.0 > rc.right() - 44. && !self.jobs.is_empty());
         if hover { self.g.circle(rx, cy, 12., white(0.14)); self.g.icon(icons::X, rx, cy, 13., T1, 2., false); }
@@ -1154,7 +1196,7 @@ impl App {
     }
     pub fn demo_nobg(&mut self, px: Option<(u32, u32, Vec<u8>)>) {
         self.dl_seq += 1;
-        self.jobs.push(Job { id: self.dl_seq, title: "IMG_2041.jpg".into(), kind: crate::dl::Kind::NoBg, p: 0.35, st: 1, thumb: px, bmp: None });
+        self.jobs.push(Job { id: self.dl_seq, title: "IMG_2041.jpg".into(), kind: crate::dl::Kind::NoBg, p: 0.35, st: 1, src: 0, thumb: px, bmp: None });
     }
     pub fn demo_saved(&mut self, lbl: &'static str) { self.saved_lbl = lbl; }
     pub fn timer_end_clear(&mut self) { self.timer_end = None; }
@@ -1219,7 +1261,7 @@ impl App {
     /// Self-check: a made-up download, its picture included.
     pub fn demo_dl(&mut self, title: &str, p: f32, st: u8, px: Option<(u32, u32, Vec<u8>)>) {
         self.dl_seq += 1;
-        self.jobs.push(Job { id: self.dl_seq, title: title.into(), kind: crate::dl::Kind::V1080, p, st, thumb: px, bmp: None });
+        self.jobs.push(Job { id: self.dl_seq, title: title.into(), kind: crate::dl::Kind::V1080, p, st, src: 0, thumb: px, bmp: None });
     }
     pub fn demo_pick(&mut self, title: &str, maxh: Option<u32>, step: u8, px: Option<(u32, u32, Vec<u8>)>) {
         if let Some(d) = self.dl.as_mut() { d.title = title.into(); d.maxh = maxh; d.step = step; d.thumb = px; d.bmp = None; }
@@ -1441,7 +1483,8 @@ impl App {
             let rc = self.rect();
             let ask = !self.toast_on() && !self.asks.is_empty() && self.inp.m.0 > rc.right() - 84.;
             let yes = self.inp.m.0 < rc.right() - 43.;
-            let cancel = !ask && !self.toast_on() && self.asks.is_empty() && !self.jobs.is_empty() && self.jobs[0].kind != crate::dl::Kind::P2p && self.inp.m.0 > rc.right() - 44.;
+            let cancel = !ask && !self.toast_on() && self.asks.is_empty() && !self.jobs.is_empty() && self.inp.m.0 > rc.right() - 44.;
+            let job_click = !ask && !cancel && !self.toast_on() && self.asks.is_empty() && !self.jobs.is_empty();
             let note = matches!(self.toast_last, Toast::Note(_)) && self.toast_on();
             let tip = matches!(self.toast_last, Toast::Tip(_)) && self.toast_on();
             let upd = matches!(self.toast_last, Toast::Update(_)) && self.toast_on();
@@ -1452,7 +1495,15 @@ impl App {
             else if !self.asks.is_empty() && !self.toast_on() { self.set_open(true); self.go(Tab::Friends); }
             else if let Some(p) = saved { self.acts.push(Act::Reveal(p)); self.toast = None; }
             else if let Some(id) = reply { self.toast = None; self.set_open(true); self.go(Tab::Friends); self.chat_open(id); }
-            else if cancel { let j = &self.jobs[0]; self.acts.push(if j.kind == crate::dl::Kind::NoBg { Act::BgCancel(j.id) } else { Act::DlCancel(j.id) }); }
+            else if cancel {
+                let j = self.jobs.remove(0);
+                self.job_info = false;
+                if j.src == 1 { self.acts.push(Act::P2p(crate::p2p::Cmd::Cancel(j.id))); }
+                else if j.src == 2 { self.acts.push(Act::Lan(crate::lan::Cmd::Cancel(j.id))); }
+                else { self.acts.push(if j.kind == crate::dl::Kind::NoBg { Act::BgCancel(j.id) } else { Act::DlCancel(j.id) }); }
+                self.toast(Toast::Info(icons::X, "Отменено".into()), 1.8);
+            }
+            else if job_click { self.job_info = !self.job_info; self.busy = true; }
             else if tip { self.tour_next(); } else { self.set_open(true); }
             if upd && self.open { self.toast = None; self.go(Tab::Set); }
             if note && self.open { self.tab = Tab::Home; let n = self.now; self.open_day((n.y, n.mo, n.d)); }
@@ -1557,6 +1608,11 @@ impl App {
         }
         if ts > 0.2 {
             self.g.op = a * sm(0.35, 1., ts) * (1. - dr);
+            if let Some(j) = self.jobs.first() {
+                let pb = r(rc.x + 20., rc.bottom() - 3.5, (rc.w - 40.).max(10.), 2.);
+                self.g.rrect(pb, 1., white(0.12));
+                self.g.rrect(r(pb.x, pb.y, pb.w * j.p.clamp(0.02, 1.), 2.), 1., rgb(0x64D2FF).a(0.9));
+            }
             let t = self.toast_last.clone();
             let (ix, tx) = (rc.x + 23., rc.x + 42.);
             let full = r(tx, rc.y, rc.w - 58., rc.h);
@@ -2096,7 +2152,7 @@ impl App {
         for p in f.into_iter().filter(|p| crate::bg::is_image(p)) {
             self.dl_seq += 1; let id = self.dl_seq;
             let title = std::path::Path::new(&p).file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            self.jobs.push(Job { id, title, kind: crate::dl::Kind::NoBg, p: 0., st: 0, thumb: None, bmp: None });
+            self.jobs.push(Job { id, title, kind: crate::dl::Kind::NoBg, p: 0., st: 0, src: 0, thumb: None, bmp: None });
             self.acts.push(Act::NoBg(id, p));
         }
         self.busy = true;

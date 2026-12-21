@@ -97,39 +97,60 @@ fn get(host: &str, path: &str, max: usize, prog: &mut dyn FnMut(f32)) -> Option<
     }
 }
 
-/// Downloads `url` straight into a file (for big ones such as FFmpeg), with progress 0..1.
+/// Downloads `url` straight into a file (for big ones such as FFmpeg), with progress 0..1 and HTTP Range resume.
 pub fn get_file(url: &str, to: &std::path::Path, prog: &mut dyn FnMut(f32)) -> std::result::Result<(), String> {
-    use std::io::Write;
+    use std::io::{Seek, SeekFrom, Write};
     let rest = url.strip_prefix("https://").ok_or("Странная ссылка")?;
     let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).ok_or("Странная ссылка")?;
     let tmp = to.with_extension("part");
-    let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    let ok = unsafe {
-        let s = WinHttpOpen(w!("Capsule"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
-        let (h, p) = (wide(host), wide(&path));
-        let c = if s.is_null() { s } else { let _ = WinHttpSetTimeouts(s, 10000, 10000, 20000, 60000); WinHttpConnect(s, PCWSTR(h.as_ptr()), 443, 0) };
-        let q = if c.is_null() { c } else { WinHttpOpenRequest(c, w!("GET"), PCWSTR(p.as_ptr()), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE) };
-        let mut ok = false;
-        if !q.is_null() && WinHttpSendRequest(q, None, None, 0, 0, 0).is_ok() && WinHttpReceiveResponse(q, std::ptr::null_mut()).is_ok() {
-            let num = |flag: u32| { let mut v = 0u32; let mut n = 4u32; if WinHttpQueryHeaders(q, flag | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut v as *mut u32 as *mut _), &mut n, std::ptr::null_mut()).is_ok() { v } else { 0 } };
-            let (code, total) = (num(WINHTTP_QUERY_STATUS_CODE), num(WINHTTP_QUERY_CONTENT_LENGTH) as u64);
-            if code == 200 {
-                let (mut got, mut buf, mut last) = (0u64, vec![0u8; 256 * 1024], 0f32);
-                loop {
-                    let mut n = 0;
-                    if WinHttpReadData(q, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut n).is_err() { break }
-                    if n == 0 { ok = total == 0 || got == total; break }
-                    if f.write_all(&buf[..n as usize]).is_err() { break }
-                    got += n as u64;
-                    if total > 0 { let p = got as f32 / total as f32; if p - last > 0.01 { last = p; prog(p); } }
+    let mut ok = false;
+    for attempt in 0..3 {
+        let mut have = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+        let res = unsafe {
+            let s = WinHttpOpen(w!("Capsule"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0);
+            let (h, p) = (wide(host), wide(&path));
+            let c = if s.is_null() { s } else { let _ = WinHttpSetTimeouts(s, 10000, 10000, 20000, 60000); WinHttpConnect(s, PCWSTR(h.as_ptr()), 443, 0) };
+            let q = if c.is_null() { c } else { WinHttpOpenRequest(c, w!("GET"), PCWSTR(p.as_ptr()), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE) };
+            let hdr_str = if have > 0 { format!("Range: bytes={have}-\r\n") } else { String::new() };
+            let hdr_w = if !hdr_str.is_empty() { Some(wide(&hdr_str)) } else { None };
+            let hdr_slice = hdr_w.as_ref().map(|v| &v[..v.len() - 1]);
+            let mut done_ok = false;
+            if !q.is_null() && WinHttpSendRequest(q, hdr_slice, None, 0, 0, 0).is_ok() && WinHttpReceiveResponse(q, std::ptr::null_mut()).is_ok() {
+                let num = |flag: u32| { let mut v = 0u32; let mut n = 4u32; if WinHttpQueryHeaders(q, flag | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut v as *mut u32 as *mut _), &mut n, std::ptr::null_mut()).is_ok() { v } else { 0 } };
+                let (code, clen) = (num(WINHTTP_QUERY_STATUS_CODE), num(WINHTTP_QUERY_CONTENT_LENGTH) as u64);
+                if code == 200 || code == 206 || code == 416 {
+                    if code == 416 {
+                        done_ok = true;
+                    } else {
+                        let f_res = if code == 206 && have > 0 {
+                            std::fs::OpenOptions::new().create(true).write(true).open(&tmp).and_then(|mut f| { f.seek(SeekFrom::Start(have))?; Ok(f) })
+                        } else {
+                            have = 0;
+                            std::fs::File::create(&tmp)
+                        };
+                        if let Ok(mut f) = f_res {
+                            let total = if clen > 0 { have + clen } else { 0 };
+                            let (mut got, mut buf, mut last) = (have, vec![0u8; 256 * 1024], 0f32);
+                            loop {
+                                let mut n = 0;
+                                if WinHttpReadData(q, buf.as_mut_ptr() as *mut _, buf.len() as u32, &mut n).is_err() { break }
+                                if n == 0 { done_ok = total == 0 || got == total; break }
+                                if f.write_all(&buf[..n as usize]).is_err() { break }
+                                got += n as u64;
+                                if total > 0 { let p = got as f32 / total as f32; if p - last > 0.01 { last = p; prog(p); } }
+                            }
+                            let _ = f.flush();
+                        }
+                    }
                 }
             }
-        }
-        for x in [q, c, s] { if !x.is_null() { let _ = WinHttpCloseHandle(x); } }
-        ok
-    };
-    drop(f);
-    if !ok { let _ = std::fs::remove_file(&tmp); return Err("Не получилось скачать".into()) }
+            for x in [q, c, s] { if !x.is_null() { let _ = WinHttpCloseHandle(x); } }
+            done_ok
+        };
+        if res { ok = true; break; }
+        if attempt < 2 { std::thread::sleep(Duration::from_millis(600)); }
+    }
+    if !ok { return Err("Не получилось скачать (попробуй ещё раз для докачки)".into()) }
     let _ = std::fs::remove_file(to);
     std::fs::rename(&tmp, to).map_err(|e| e.to_string())
 }

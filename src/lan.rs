@@ -43,6 +43,8 @@ pub enum Cmd {
     Text(String, String),
     /// a question we asked: yes or no
     Answer(String, bool),
+    /// cancel an active transfer
+    Cancel(u64),
 }
 
 #[derive(Debug, Clone)]
@@ -196,6 +198,13 @@ pub fn start(bus: Bus, alias: String, mine: Vec<(String, String)>) -> std::sync:
     tx
 }
 
+fn cancelled() -> &'static Mutex<std::collections::HashSet<u64>> {
+    static C: std::sync::OnceLock<Mutex<std::collections::HashSet<u64>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| Mutex::new(Default::default()))
+}
+fn is_cancelled(job: u64) -> bool { cancelled().lock().unwrap().contains(&job) }
+fn take_cancelled(job: u64) -> bool { cancelled().lock().unwrap().remove(&job) }
+
 async fn command(c: &C, udp: &tokio::net::UdpSocket, m: Cmd) {
     match m {
         Cmd::Alias(a) => { c.st.lock().unwrap().alias = a; announce(c, udp, true).await; }
@@ -205,6 +214,7 @@ async fn command(c: &C, udp: &tokio::net::UdpSocket, m: Cmd) {
         }
         Cmd::Scan => { c.st.lock().unwrap().peers.retain(|_, p| p.seen.elapsed() < AWAY); announce(c, udp, true).await; devs(c); }
         Cmd::Answer(id, yes) => { if let Some(t) = c.st.lock().unwrap().asks.remove(&id) { let _ = t.send(yes); } }
+        Cmd::Cancel(job) => { cancelled().lock().unwrap().insert(job); }
         Cmd::Send(k, files) => send_files(c, &k, files).await,
         Cmd::Text(k, t) => send_text(c, &k, t).await,
     }
@@ -393,6 +403,7 @@ async fn send_files(c: &C, k: &str, paths: Vec<String>) {
             let Ok(mut f) = tokio::fs::File::open(&path).await else { let _ = tx.send(Err(std::io::Error::other("open"))).await; return };
             let mut buf = vec![0u8; 256 * 1024]; let (mut done, mut last) = (0u64, Instant::now());
             loop {
+                if is_cancelled(job) { let _ = tx.send(Err(std::io::Error::other("cancelled"))).await; return }
                 let r = f.read(&mut buf).await; let Ok(k) = r else { let _ = tx.send(Err(std::io::Error::other("read"))).await; return };
                 if k == 0 { break }
                 done += k as u64;
@@ -402,8 +413,14 @@ async fn send_files(c: &C, k: &str, paths: Vec<String>) {
         });
         let pq = format!("/api/localsend/v2/upload?sessionId={sid}&fileId={id}&token={tok}");
         let r = call_body(c, k, Method::POST, &pq, Chan { rx, len: size }.boxed(), false, 24 * 3600).await;
+        let was_cancel = take_cancelled(job);
         c.bus.send(Ev::Lan(LEv::Sent(job, String::new())));
-        match r { Ok((200, ..)) | Ok((204, ..)) => ok += 1, Ok((code, _, a)) => c.bus.send(Ev::Lan(LEv::Fail(format!("{name}: {}", says(code, &a))))), Err(e) => c.bus.send(Ev::Lan(LEv::Fail(format!("{name} не дошёл: {e}")))) }
+        match r {
+            Ok((200, ..)) | Ok((204, ..)) => ok += 1,
+            _ if was_cancel => c.bus.send(Ev::Lan(LEv::Info(format!("Передача отменена · {name}")))),
+            Ok((code, _, a)) => c.bus.send(Ev::Lan(LEv::Fail(format!("{name}: {}", says(code, &a))))),
+            Err(e) => c.bus.send(Ev::Lan(LEv::Fail(format!("{name} не дошёл: {e}")))),
+        }
     }
     if ok > 0 { c.bus.send(Ev::Lan(LEv::Info(if n == 1 { format!("Доставлено · {title} → {alias}") } else { format!("Доставлено {ok} из {n} → {alias}") }))); }
 }

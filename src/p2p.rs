@@ -35,6 +35,8 @@ pub enum Cmd {
     Send(String, Vec<String>),
     /// a file offered to us: take it or not
     Take(u64, bool),
+    /// cancel an active send or receive transfer
+    Cancel(u64),
     Remove(String),
 }
 
@@ -385,6 +387,11 @@ async fn command(ep: &Endpoint, st: &St, bus: &Bus, c: Cmd) {
             if yes { if let Some(x) = st.lock().unwrap().inc.get_mut(&fid) { x.3 = true; } } else { st.lock().unwrap().inc.remove(&fid); }
             let _ = tell(ep, st, bus, id, json!({"t": "answer", "id": fid, "yes": yes})).await;
         }
+        Cmd::Cancel(fid) => {
+            cancelled().lock().unwrap().insert(fid);
+            st.lock().unwrap().out.remove(&fid);
+            st.lock().unwrap().inc.remove(&fid);
+        }
         Cmd::Remove(ids) => {
             let Ok(id) = ids.parse::<EndpointId>() else { return };
             let _ = tell(ep, st, bus, id, json!({"t": "bye"})).await;
@@ -486,6 +493,13 @@ async fn message(ep: &Endpoint, st: &St, bus: &Bus, c: &Connection, who: Endpoin
     }
 }
 
+fn cancelled() -> &'static Mutex<std::collections::HashSet<u64>> {
+    static C: std::sync::OnceLock<Mutex<std::collections::HashSet<u64>>> = std::sync::OnceLock::new();
+    C.get_or_init(|| Mutex::new(Default::default()))
+}
+fn is_cancelled(fid: u64) -> bool { cancelled().lock().unwrap().contains(&fid) }
+fn take_cancelled(fid: u64) -> bool { cancelled().lock().unwrap().remove(&fid) }
+
 async fn send_file(st: &St, bus: &Bus, c: &Connection, who: EndpointId, fid: u64, path: PathBuf, size: u64, fname: String) {
     use tokio::io::AsyncReadExt;
     let r = async {
@@ -494,6 +508,7 @@ async fn send_file(st: &St, bus: &Bus, c: &Connection, who: EndpointId, fid: u64
         let mut f = tokio::fs::File::open(&path).await.ok()?;
         let mut buf = vec![0u8; 64 * 1024]; let (mut done, mut last) = (0u64, Instant::now());
         loop {
+            if is_cancelled(fid) { return None }
             let n = f.read(&mut buf).await.ok()?;
             if n == 0 { break }
             s.write_all(&buf[..n]).await.ok()?; done += n as u64;
@@ -502,8 +517,10 @@ async fn send_file(st: &St, bus: &Bus, c: &Connection, who: EndpointId, fid: u64
         s.finish().ok()?; let _ = s.stopped().await;
         Some(())
     }.await;
+    let was_cancel = take_cancelled(fid);
     bus.send(Ev::P2p(PEv::Sent(fid, if r.is_some() { fname.clone() } else { String::new() })));
     if r.is_some() { bus.send(Ev::P2p(PEv::Info(format!("Доставлено · {fname} → {}", name_of(st, &who))))); }
+    else if was_cancel { bus.send(Ev::P2p(PEv::Info(format!("Передача отменена · {fname}")))); }
     else { bus.send(Ev::P2p(PEv::Fail(format!("Не получилось отправить {fname}")))); }
 }
 
@@ -520,6 +537,7 @@ async fn receive(st: &St, bus: &Bus, who: EndpointId, mut r: iroh::endpoint::Rec
         let mut f = tokio::fs::File::create(&part).await.ok()?;
         let (mut done, mut last) = (0u64, Instant::now());
         while let Some(ch) = r.read_chunk(256 * 1024).await.ok()? {
+            if is_cancelled(fid) { return None }
             done += ch.len() as u64;
             if done > size { return None }
             f.write_all(&ch).await.ok()?;
@@ -528,7 +546,14 @@ async fn receive(st: &St, bus: &Bus, who: EndpointId, mut r: iroh::endpoint::Rec
         f.flush().await.ok()?;
         (done == size).then_some(())
     }.await;
-    if ok.is_none() { let _ = std::fs::remove_file(&part); bus.send(Ev::P2p(PEv::Got(fid, String::new()))); bus.send(Ev::P2p(PEv::Fail(format!("{name} не дошёл до конца")))); return }
+    let was_cancel = take_cancelled(fid);
+    if ok.is_none() {
+        let _ = std::fs::remove_file(&part);
+        bus.send(Ev::P2p(PEv::Got(fid, String::new())));
+        if was_cancel { bus.send(Ev::P2p(PEv::Info(format!("Передача отменена · {name}")))); }
+        else { bus.send(Ev::P2p(PEv::Fail(format!("{name} не дошёл до конца")))); }
+        return;
+    }
     let to = free(&d, &name);
     let _ = std::fs::rename(&part, &to);
     bus.send(Ev::P2p(PEv::Got(fid, to.to_string_lossy().into_owned())));

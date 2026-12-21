@@ -225,7 +225,7 @@ fn run(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind
 fn run_way(bus: &Bus, kids: &Mutex<HashMap<u64, Child>>, id: u64, url: &str, k: Kind, w: usize) -> Result<String, (String, bool)> {
     let d = tools();
     let mut c = Command::new(d.join("yt-dlp.exe"));
-    c.args(["--no-playlist", "--no-warnings", "--newline", "--no-mtime", "--progress", "--progress-template", "download:[cap] %(progress._percent_str)s", "--print", "after_move:filepath"])
+    c.args(["--no-playlist", "--no-warnings", "--newline", "--no-mtime", "--continue", "--retries", "10", "--fragment-retries", "10", "--retry-sleep", "2", "--progress", "--progress-template", "download:[cap] %(progress._percent_str)s", "--print", "after_move:filepath"])
         .args(js()).args(&ways()[w]).arg("--ffmpeg-location").arg(&d).arg("-P").arg(downloads()).args(["-o", "%(title).180B.%(ext)s"]).args(k.args()).arg(url)
         .creation_flags(NO_WINDOW).stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
     let mut ch = c.spawn().map_err(|_| ("Не запустился загрузчик".to_string(), false))?;
