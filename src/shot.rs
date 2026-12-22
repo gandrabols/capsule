@@ -9,7 +9,7 @@ pub fn run(a: &[String]) {
     let log = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")) { let _ = writeln!(f, "{m}"); } };
     let mut g = match Gfx::new(None, w, h, s) { Ok(g) => g, Err(e) => { log(format!("gfx: {e:?}")); return } };
     if let Ok((bw, bh, px)) = std::fs::read(&a[1]).map_err(|_| windows::core::Error::empty()).and_then(|b| media::decode(&b, 4000)) { if let Err(e) = g.set_backdrop_pixels(bw, bh, &px) { log(format!("bg {e:?}")); } }
-    let cfg = Cfg { theme: "glass".into(), lan_mine: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
+    let cfg = Cfg { lan_mine: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
     let mut cfg = cfg; if a.get(3).map(|x| x == "mk").unwrap_or(false) { cfg.autohide = false; }
     let mut p = App::new(g, cfg, Links { media: None, audio: None, sys: None, desk: None });
     p.now = Now { y: 2026, mo: 12, d: 17, wd: 3, h: 22, mi: 9 };
@@ -47,7 +47,6 @@ pub fn run(a: &[String]) {
         if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/live_{w}x{h}.bgra"), b); }
         return;
     }
-    if let Some(only) = a.get(3).and_then(|x| x.strip_prefix("themes")) { themes(&mut p, dir, w, h, only.trim_start_matches(':'), &a[1], s); return }
     let mut n = 0;
     let mut save = |p: &mut App, name: &str| {
         p.demo_settle(); let mut t = 0.;
@@ -174,60 +173,5 @@ pub fn run(a: &[String]) {
         st.devs = if name == "stash_many" || name == "stash_sel" { vec![("A".into(), "MacBook Air · Mac".into(), false), ("B".into(), "Pixel 8".into(), true)] } else if name == "stash_two" { vec![("A".into(), "MacBook Air · Mac".into(), false)] } else { vec![] };
         match st.demo(s, bgp.as_ref()) { Some((w, h, px)) => { let _ = std::fs::write(format!("{dir}/{k:02}_{name}_{w}x{h}.bgra"), px); log(format!("{name} ok")); } None => log(format!("{name} failed")) }
         k += 1;
-    }
-}
-
-/// Every theme on every tab.
-fn themes(p: &mut App, dir: &str, w: u32, h: u32, only: &str, bg: &str, s: f32) {
-    let mut art = vec![0u8; 256 * 256 * 4];
-    for y in 0..256usize { for x in 0..256usize { let (fx, fy) = (x as f32 / 255., y as f32 / 255.); let d = ((fx - 0.62).powi(2) + (fy - 0.42).powi(2)).sqrt(); let s = (1. - (d - 0.2) * 60.).clamp(0., 1.); let o = (y * 256 + x) * 4; let m = |a: f32, b: f32| ((a + (b - a) * s) * 255.) as u8; art[o] = m(0.35 + 0.3 * fy, 0.55); art[o + 1] = m(0.12 + 0.2 * fx, 0.78); art[o + 2] = m(0.45 + 0.5 * fy, 1.0); art[o + 3] = 255; } }
-    let acc = media::accent(&art); p.event(Ev::Art(1, Some((256, 256, art, acc))));
-    let song = Media { on: true, playing: true, title: "Ночной поезд на юг".into(), artist: "Тихий Берег".into(), app: "Spotify".into(), pos: 91., dur: 214., at: Some(std::time::Instant::now()), can_seek: true, can_next: true, can_prev: true, sessions: 2, art_id: 1 };
-    let bgp = std::fs::read(bg).ok().and_then(|b| media::decode(&b, 4000).ok());
-    p.cfg.dock = Some(p.desk.iter().take(5).map(|i| (i.name.clone(), i.path.clone())).collect());
-    p.cfg.shelf = [r"C:\Работа", r"C:\Downloads", r"D:\Фото", r"C:\Счёт EDF.pdf", r"C:\Проекты", r"C:\Music", r"E:\Игры", r"C:\Резюме.docx", r"C:\Отпуск.mp4"].iter().map(|x| x.to_string()).collect();
-    p.clips = vec!["https://example.com/статья".into(), "Адрес: 12 rue de la Paix".into(), "Встреча в четверг в 18:30".into()];
-    p.cfg.autohide = false; p.demo_media(false); p.now = Now { y: 2026, mo: 12, d: 22, wd: 1, h: 19, mi: 4 }; p.stats.cpu = 0.12; p.weather.days = vec![("2026-12-22".into(), 2, 8., 2.), ("2026-12-23".into(), 61, 9., 4.), ("2026-12-24".into(), 3, 7., 1.), ("2026-12-25".into(), 71, 4., -2.)];
-    let quick = only.starts_with('!'); let only = only.trim_start_matches('!'); let time = (p.now.h, p.now.mi);
-    // the mouse: choosing every theme in the list, then what each home tab has of its own
-    if !quick {
-        let say = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/clicks.txt")) { let _ = writeln!(f, "{m}"); } };
-        fn down(p: &mut App, x: f32, y: f32) { p.inp.inside = true; p.inp.m = (x, y); let _ = p.frame(0.03); p.inp.press = true; p.inp.down = true; p.inp.own = true; p.inp.press_at = (x, y); let _ = p.frame(0.03); }
-        fn up(p: &mut App) { p.inp.release = true; p.inp.down = false; let _ = p.frame(0.03); }
-        p.media = song.clone(); p.media.playing = false;
-        for i in (0..crate::themes::ALL.len()).rev() {
-            let t = &crate::themes::ALL[i]; let k = t.key; let l = t.lay;
-            p.set_open(true); p.go(Tab::Themes); p.demo_settle(); let _ = p.frame(0.03); let c = p.cards[i]; down(p, c.cx(), c.cy()); up(p);
-            let mut s = format!("{k}: chosen {}", p.theme == i && p.cfg.theme == k); p.go(Tab::Home); p.demo_settle(); for _ in 0..12 { let _ = p.frame(0.03); }
-            let at = |q: (f32, f32)| (WW / 2. - l.w * l.k / 2. + q.0 * l.k, TOP + q.1 * l.k);
-            // where today opens; the track; the volume; play; the second tab
-            let (day, seek, vol, play, tab) = match k {
-                "glass" => ((617., 192.), (206., 210.), (207., 237.), (209., 178.), (150., 40.)), "graphite" => ((760., 330.), (181., 211.), (265., 252.), (107., 252.), (130., 28.)),
-                "terminal" => ((600., 332.), (229., 131.), (352., 157.), (160., 157.), (155., 18.)), "chrono" => ((516., 180.), (279., 210.), (210., 465.), (196., 419.), (392., 506.)),
-                "radio" => ((90., 67.), (976., 60.), (816., 110.), (180., 394.), (127., 498.)), "poster" => ((520., 450.), (275., 518.), (800., 394.), (345., 474.), (180., 394.)), "pearl" => ((450., 140.), (525., 320.), (720., 250.), (704., 320.), (560., 508.)), _ => ((520., 450.), (185., 242.), (413., 40.), (410., 206.), (408., 578.)) };
-            let q = at(day); down(p, q.0, q.1); up(p); s += &format!(", day {}", p.day_open()); p.day_close(); for _ in 0..25 { let _ = p.frame(0.03); }
-            let q = at(seek); down(p, q.0, q.1); if k == "radio" { p.inp.m = at((1000., 90.)); let _ = p.frame(0.03); } up(p); s += &format!(", seek {:.0}/214", p.media.pos); p.media.pos = 83.;
-            p.audio.vol = 0.9; let q = at(vol); down(p, q.0, q.1); up(p); s += &format!(", volume {:.2}", p.audio.vol); p.audio.vol = 0.62;
-            let q = at(play); down(p, q.0, q.1); up(p); s += &format!(", play {}", p.media.playing); p.media.playing = false;
-            let q = at(tab); down(p, q.0, q.1); up(p); s += &format!(", tab {:?}", p.tab);
-            say(s); p.set_open(false); p.acts.clear(); p.inp.inside = false;
-        }
-        p.demo_secs(25 * 60);
-    }
-    for i in 0..crate::themes::ALL.len() {
-        let key = crate::themes::ALL[i].key; if !only.is_empty() && !only.split(',').any(|k| k == key) { continue }
-        p.set_theme(i); p.media = song.clone(); p.media.at = Some(std::time::Instant::now()); p.media.playing = false; p.demo_junk(crate::clean::Junk { temp: 2_340_000_000, temp_n: 1832, bin: 1_120_000_000, bin_n: 41, free: 61_400_000_000, total: 476_000_000_000 });
-        let mut k = 0;
-        let mut save = |p: &mut App, name: &str| { p.acts.clear(); p.demo_settle(); for _ in 0..18 { let _ = p.frame(0.03); } if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/{i:02}{key}_{k:02}{name}_{w}x{h}.bgra"), b); } k += 1; };
-        let shut = |p: &mut App| { p.set_open(false); p.toast = None; p.tr = None; };
-        shut(p); save(p, "pill"); p.demo_media(true); save(p, "peek"); p.demo_media(false); p.toast(Toast::Volume, 100.); save(p, "volume"); p.toast(Toast::Msg("a".into(), "Ваня".into(), "Ты где? Мы уже у входа".into()), 100.); save(p, "msg"); p.toast = None; if quick { p.tab = Tab::Home; p.set_open(true); save(p, "home"); p.demo_day((2026, 12, 18)); save(p, "day"); p.day_close(); p.go(Tab::Themes); save(p, "themes"); p.demo_search("фр"); save(p, "search"); p.demo_search(""); shut(p); let wt = std::mem::take(&mut p.weather); p.media = Media::default(); save(p, "pillb"); p.tab = Tab::Home; p.set_open(true); save(p, "home_empty"); p.weather = wt; shut(p); continue }
-        p.dropping = true; p.inp.m = (300., 40.); save(p, "drop"); p.dropping = false;
-        p.tab = Tab::Home; p.set_open(true); save(p, "home"); p.demo_day((2026, 12, 18)); save(p, "day"); shut(p); p.set_open(true); p.go(Tab::Desk); save(p, "desk"); p.go(Tab::Shelf); save(p, "shelf");
-        p.demo_calc("1 250 × 3 + 15%"); p.go(Tab::Tools); p.demo_calc("1 250 × 3 + 15%"); save(p, "tools"); p.demo_calc(""); shut(p); p.demo_friends(true); p.set_open(true); p.go(Tab::Friends); p.demo_chat(); save(p, "friends"); shut(p); p.set_open(true);
-        p.go(Tab::Themes); save(p, "themes"); p.go(Tab::Set); save(p, "settings"); p.demo_search("фр"); save(p, "search"); p.demo_search(""); shut(p);
-        p.tr_open("Votre rendez-vous à la préfecture est confirmé pour le lundi 22 décembre à 10h."); if let Some(t) = &mut p.tr { t.busy = false; t.from = "fr".into(); t.out = "Ваша запись в префектуру подтверждена на понедельник, 22 декабря, в 10:00.".into(); } save(p, "translate"); shut(p);
-        let wt = std::mem::take(&mut p.weather); p.media = Media::default(); save(p, "pill_empty"); p.now.h = 11; p.tab = Tab::Home; p.set_open(true); save(p, "home_empty"); p.weather = wt; p.now.h = time.0; shut(p);
-        let mut st = crate::stash::Stash::new(vec![], None); st.theme = i; st.items = ["Отчёт.docx", "Фото 1.jpg", "Фото 2.jpg", "Проект.psd"].iter().map(|n| format!("C:\\{n}")).collect(); st.devs = vec![("A".into(), "MacBook Air · Mac".into(), false)];
-        if let Some((w, h, px)) = st.demo(s, bgp.as_ref()) { let _ = std::fs::write(format!("{dir}/{i:02}{key}_90box_{w}x{h}.bgra"), px); }
     }
 }

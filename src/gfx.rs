@@ -37,41 +37,8 @@ impl Col {
 pub const fn white(a: f32) -> Col { Col(1., 1., 1., a) }
 pub const fn rgb(v: u32) -> Col { Col(((v >> 16) & 255) as f32 / 255., ((v >> 8) & 255) as f32 / 255., (v & 255) as f32 / 255., 1.) }
 
-/// The colours a theme draws with. The interface is written in white on dark with a few accents;
-/// these say what each of them becomes: `ink` for white, `paper` for text on solid ink, and so on.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Pal {
-    pub ink: u32, pub paper: u32, pub acc: u32, pub acc_ink: u32, pub warm: u32, pub warm_ink: u32, pub ok: u32, pub bad: u32,
-    /// faint white (tiles, buttons) times this; how far half-seen text moves toward full strength
-    pub fill: f32, pub lift: f32, pub light: bool, pub mono: bool,
-}
-pub const GLASS: Pal = Pal { ink: 0xFFFFFF, paper: 0x15161A, acc: 0x64D2FF, acc_ink: 0x0A0F14, warm: 0xFF9F0A, warm_ink: 0x16120A, ok: 0x34C759, bad: 0xFF453A, fill: 1., lift: 0., light: false, mono: false };
-/// White that stays white in every theme (switch knobs, text on pictures).
-pub const fn pure(a: f32) -> Col { Col(0.998, 0.998, 0.998, a) }
-/// Fonts of the themes, handed over by the program (the installer does without).
-pub static EXTRA_FONTS: std::sync::OnceLock<&'static [&'static [u8]]> = std::sync::OnceLock::new();
-/// A set of font families: regular, medium, semibold, display; and how much to scale text and display sizes.
-#[derive(Clone, Copy, PartialEq)]
-pub struct Fonts { pub id: u8, pub fam: [&'static str; 5], pub k: f32, pub kd: f32 }
-pub const INTER: Fonts = Fonts { id: 0, fam: ["OsR", "OsM", "OsS", "OsD", "ItL"], k: 1., kd: 1. };
-impl Fonts { /// Sizes exactly as asked, with no per-theme correction.
-    pub fn raw(self) -> Fonts { Fonts { id: self.id | 64, k: 1., kd: 1., ..self } } }
-
-/// The outline of the glass (the same rounding as in glass.hlsl), for painting a panel over it.
-pub fn outline(a: R, rad: f32) -> Vec<(f32, f32)> {
-    let rad = rad.min(a.h / 2.).min(a.w / 2.).max(0.5); let n = 2. + 0.5 * ((a.h / 2. - rad) / (rad + 1.) * 2.).clamp(0., 1.); let mut v = Vec::with_capacity(60);
-    for q in 0..4 { for i in 0..=14 {
-        let t = i as f32 / 14. * std::f32::consts::FRAC_PI_2; let (u, w) = (t.sin().max(0.).powf(2. / n), t.cos().max(0.).powf(2. / n));
-        // clockwise from the top right corner
-        let (x, y) = match q { 0 => (u, -w), 1 => (w, u), 2 => (-u, w), _ => (-w, -u) };
-        let (cx, cy) = (if q < 2 { a.right() - rad } else { a.x + rad }, if q == 0 || q == 3 { a.y + rad } else { a.bottom() - rad });
-        v.push((cx + x * rad, cy + y * rad));
-    } }
-    v
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum F { Reg, Med, Semi, Disp, X }
+pub enum F { Reg, Med, Semi, Disp }
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Al { L, C, R }
 
@@ -84,7 +51,7 @@ pub struct Glass {
     pub mo: [f32; 4], pub mo2: [f32; 4], pub mo3: [f32; 4],
 }
 
-type LKey = (u64, F, u32, u32, u32, Al, bool, u8);
+type LKey = (u64, F, u32, u32, u32, Al, bool);
 
 struct Pass { rtv: ID3D11RenderTargetView, srv: ID3D11ShaderResourceView, w: u32, h: u32 }
 
@@ -101,13 +68,11 @@ pub struct Gfx {
     pub dc: ID2D1DeviceContext,
     target: ID2D1Bitmap1,
     brush: ID2D1SolidColorBrush,
-    round_stroke: ID2D1StrokeStyle,
+    round: ID2D1StrokeStyle,
     dw: IDWriteFactory,
     fonts: Option<IDWriteFontCollection>,
     _loader: Option<IDWriteInMemoryFontFileLoader>,
-    fmts: HashMap<(F, u32, u8), IDWriteTextFormat>,
-    /// what the current theme draws with
-    pub pal: Pal, pub fonts_now: Fonts, pub round: f32, bases: HashMap<(F, u32, u8), (f32, f32)>,
+    fmts: HashMap<(F, u32), IDWriteTextFormat>,
     layouts: HashMap<LKey, (IDWriteTextLayout, u64)>,
     geoms: HashMap<(usize, bool), ID2D1PathGeometry1>,
     frame: u64,
@@ -231,7 +196,7 @@ impl Gfx {
             let mut blend = None; let _ = dev.CreateBlendState(&bd, Some(&mut blend));
             Ok(Gfx {
                 down: (1..=5).map(|i| pass(&dev, w >> i, h >> i)).collect::<Result<_>>()?, up: (2..=4).map(|i| pass(&dev, w >> i, h >> i)).collect::<Result<_>>()?, light: pass(&dev, w / 2, h / 2)?,
-                dev, ctx, w, h, s, swap, wait, _dcomp: dcomp, tex, rtv: rtv.unwrap(), d2f, dc, target, brush, round_stroke: round, dw, fonts, _loader: loader, fmts: HashMap::new(), pal: GLASS, fonts_now: INTER, round: 1., bases: HashMap::new(), layouts: HashMap::new(),
+                dev, ctx, w, h, s, swap, wait, _dcomp: dcomp, tex, rtv: rtv.unwrap(), d2f, dc, target, brush, round, dw, fonts, _loader: loader, fmts: HashMap::new(), layouts: HashMap::new(),
                 geoms: HashMap::new(), frame: 0, op: 1., tf: Matrix3x2::identity(), sh, vs, cb: cb.unwrap(), samp: samp.unwrap(), ras: ras.unwrap(), blend, backdrop: None,
             })
         }
@@ -319,89 +284,15 @@ impl Gfx {
     }
     pub fn clip(&self, a: R) { unsafe { self.dc.PushAxisAlignedClip(&a.f(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) } }
     pub fn unclip(&self) { unsafe { self.dc.PopAxisAlignedClip() } }
-    /// A colour as the current theme shows it.
-    pub fn map(&self, c: Col) -> Col {
-        let p = &self.pal;
-        if *p == GLASS { return c }
-        let is = |v: u32| { let k = rgb(v); (c.0 - k.0).abs() < 0.0012 && (c.1 - k.1).abs() < 0.0012 && (c.2 - k.2).abs() < 0.0012 };
-        let to = |v: u32, a: f32| { let k = rgb(v); Col(k.0, k.1, k.2, a) };
-        if is(0xFFFFFF) { return to(p.ink, if c.3 < 0.31 { c.3 * p.fill } else { c.3 + (1. - c.3) * p.lift }) }
-        for (k, v) in [(0x15161A, p.paper), (0x64D2FF, p.acc), (0x0A0F14, p.acc_ink), (0xFF9F0A, p.warm), (0x16120A, p.warm_ink), (0x1A1206, p.warm_ink), (0x34C759, p.ok), (0xFF453A, p.bad), (0xFF6961, p.bad)] { if is(k) { return to(v, c.3) } }
-        if is(0xFFD60A) { return if p.light { to(p.warm, c.3) } else { c } }
-        if is(0x2A2C33) && p.light { return to(p.paper, c.3) }
-        // weather
-        for (k, l) in [(0xFFD257, 0xB87400), (0xBFD0FF, 0x5563B8), (0x7CC4FF, 0x1F6FB2), (0xD5DEEA, 0x64707F)] { if is(k) { return if p.mono { to(p.ink, c.3) } else if p.light { to(l, c.3) } else { c } } }
-        c
-    }
-    fn br(&self, c: Col) -> &ID2D1SolidColorBrush { let c = self.map(c); unsafe { self.brush.SetColor(&c.f(self.op)) }; &self.brush }
-    /// A filled outline (the body of a panel): a colour, or a picture stretched over `pic`.
-    pub fn poly(&self, pts: &[(f32, f32)], c: Col, pic: Option<(&ID2D1Bitmap1, R)>) {
-        unsafe {
-            let Some(g) = self.path(pts, true) else { return };
-            match pic {
-                None => self.dc.FillGeometry(&g, self.br(c), None),
-                Some((b, a)) => {
-                    let sz = b.GetSize();
-                    let m = Matrix3x2 { M11: a.w / sz.width, M12: 0., M21: 0., M22: a.h / sz.height, M31: a.x, M32: a.y };
-                    let bb = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
-                    let p = D2D1_BRUSH_PROPERTIES { opacity: self.op, transform: m };
-                    if let Ok(br) = self.dc.CreateBitmapBrush(b, Some(&bb), Some(&p)) { self.dc.FillGeometry(&g, &br, None); }
-                }
-            }
-        }
-    }
-    pub fn poly_line(&self, pts: &[(f32, f32)], c: Col, w: f32) { unsafe { if let Some(g) = self.path(pts, true) { self.dc.DrawGeometry(&g, self.br(c), w, None); } } }
-    unsafe fn path(&self, pts: &[(f32, f32)], close: bool) -> Option<ID2D1PathGeometry1> {
-        unsafe {
-            let g = self.d2f.CreatePathGeometry().ok()?; let k = g.Open().ok()?;
-            let v = |p: (f32, f32)| Vector2 { X: p.0, Y: p.1 };
-            k.BeginFigure(v(*pts.first()?), if close { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
-            for p in &pts[1..] { k.AddLine(v(*p)); }
-            k.EndFigure(if close { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
-            k.Close().ok()?; Some(g)
-        }
-    }
-    /// Separate strokes in one go (the marks of a dial).
-    pub fn strokes(&self, l: &[((f32, f32), (f32, f32))], c: Col, w: f32) {
-        unsafe {
-            let Ok(g) = self.d2f.CreatePathGeometry() else { return }; let Ok(k) = g.Open() else { return };
-            for (a, b) in l { k.BeginFigure(Vector2 { X: a.0, Y: a.1 }, D2D1_FIGURE_BEGIN_HOLLOW); k.AddLine(Vector2 { X: b.0, Y: b.1 }); k.EndFigure(D2D1_FIGURE_END_OPEN); }
-            if k.Close().is_ok() { self.dc.DrawGeometry(&g, self.br(c), w, &self.round_stroke); }
-        }
-    }
-    pub fn line(&self, a: (f32, f32), b: (f32, f32), c: Col, w: f32) { unsafe { self.dc.DrawLine(Vector2 { X: a.0, Y: a.1 }, Vector2 { X: b.0, Y: b.1 }, self.br(c), w, &self.round_stroke) } }
-    /// An open arc, degrees clockwise from the top.
-    pub fn arc(&self, x: f32, y: f32, rad: f32, w: f32, a0: f32, a1: f32, c: Col) {
-        if a1 - a0 < 0.5 { return }
-        let n = ((a1 - a0) / 4.).ceil().max(2.) as i32;
-        let p: Vec<(f32, f32)> = (0..=n).map(|i| { let a = (a0 + (a1 - a0) * i as f32 / n as f32).to_radians(); (x + rad * a.sin(), y - rad * a.cos()) }).collect();
-        unsafe { if let Some(g) = self.path(&p, false) { self.dc.DrawGeometry(&g, self.br(c), w, &self.round_stroke); } }
-    }
-    /// A rounded box filled from the top colour to the bottom one.
-    pub fn vgrad(&self, a: R, rad: f32, c0: Col, c1: Col) {
-        unsafe {
-            let (c0, c1) = (self.map(c0), self.map(c1));
-            let st = [D2D1_GRADIENT_STOP { position: 0., color: c0.f(self.op) }, D2D1_GRADIENT_STOP { position: 1., color: c1.f(self.op) }];
-            let rt: &ID2D1RenderTarget = &self.dc;
-            let Ok(gs) = rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) else { return };
-            let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: a.x, Y: a.y }, endPoint: Vector2 { X: a.x, Y: a.bottom() } };
-            let Ok(b) = self.dc.CreateLinearGradientBrush(&p, None, &gs) else { return };
-            let rad = (rad * self.round).min(a.h / 2.).min(a.w / 2.).max(0.);
-            self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: a.f(), radiusX: rad, radiusY: rad }, &b);
-        }
-    }
-    /// A soft shadow under a box.
-    pub fn shadow(&self, a: R, rad: f32, dy: f32, spread: f32, k: f32) {
-        for i in 0..5 { let e = spread * (i as f32 + 0.5) / 5.; self.rrect(r(a.x - e, a.y - e + dy, a.w + 2. * e, a.h + 2. * e), rad + e, Col(0., 0., 0., k * (1. - i as f32 / 5.) / 3.)); }
-    }
+    fn br(&self, c: Col) -> &ID2D1SolidColorBrush { unsafe { self.brush.SetColor(&c.f(self.op)) }; &self.brush }
     pub fn rect(&self, a: R, c: Col) { unsafe { self.dc.FillRectangle(&a.f(), self.br(c)) } }
     pub fn rrect(&self, a: R, rad: f32, c: Col) {
         if c.3 * self.op < 0.002 { return }
-        let rad = (rad * self.round).min(a.h / 2.).min(a.w / 2.).max(0.);
+        let rad = rad.min(a.h / 2.).min(a.w / 2.).max(0.);
         unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: a.f(), radiusX: rad, radiusY: rad }, self.br(c)) }
     }
     pub fn rline(&self, a: R, rad: f32, c: Col, w: f32) {
-        let b = a.inset(w / 2.); let rad = (rad * self.round).min(a.h / 2.).min(a.w / 2.).max(w / 2.);
+        let b = a.inset(w / 2.);
         unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: b.f(), radiusX: rad - w / 2., radiusY: rad - w / 2. }, self.br(c), w, None) }
     }
     pub fn circle(&self, x: f32, y: f32, rad: f32, c: Col) { unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: rad, radiusY: rad }, self.br(c)) } }
@@ -425,7 +316,7 @@ impl Gfx {
                 k.AddBezier(&D2D1_BEZIER_SEGMENT { point1: Vector2 { X: p0.X + h * a0.cos(), Y: p0.Y + h * a0.sin() }, point2: Vector2 { X: p1.X - h * a1.cos(), Y: p1.Y - h * a1.sin() }, point3: p1 });
             }
             k.EndFigure(D2D1_FIGURE_END_OPEN);
-            if k.Close().is_ok() { self.dc.DrawGeometry(&g, self.br(c), w, &self.round_stroke); }
+            if k.Close().is_ok() { self.dc.DrawGeometry(&g, self.br(c), w, &self.round); }
         }
     }
     /// Vector icon from a 24x24 grid. fill=true also fills the closed outline.
@@ -457,7 +348,7 @@ impl Gfx {
             let m = Matrix3x2 { M11: o.M11 * k, M12: 0., M21: 0., M22: o.M22 * k, M31: o.M31 + x * o.M11, M32: o.M32 + y * o.M22 };
             self.dc.SetTransform(&m);
             if fill { self.dc.FillGeometry(g, self.br(c), None); }
-            self.dc.DrawGeometry(g, self.br(c), stroke / k, &self.round_stroke);
+            self.dc.DrawGeometry(g, self.br(c), stroke / k, &self.round);
             self.dc.SetTransform(&o);
         }
     }
@@ -484,24 +375,21 @@ impl Gfx {
             let bb = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
             let p = D2D1_BRUSH_PROPERTIES { opacity: self.op * op, transform: m };
             if let Ok(br) = self.dc.CreateBitmapBrush(b, Some(&bb), Some(&p)) {
-                if rad > 0. { let rad = rad * self.round; self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: o.f(), radiusX: rad, radiusY: rad }, &br); }
+                if rad > 0. { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: o.f(), radiusX: rad, radiusY: rad }, &br); }
                 else { self.dc.FillRectangle(&o.f(), &br); }
             }
         }
     }
-    pub fn stretch(&self, b: &ID2D1Bitmap1, a: R) { unsafe { self.dc.DrawBitmap(b, Some(&a.f()), self.op, D2D1_INTERPOLATION_MODE_LINEAR, None, None) } }
     fn fmt(&mut self, f: F, size: f32) -> Option<IDWriteTextFormat> {
-        let ft = self.fonts_now; let size = size * if f == F::Disp { ft.kd } else { ft.k };
-        let key = (f, (size * 8.) as u32, ft.id);
+        let key = (f, (size * 8.) as u32);
         if let Some(x) = self.fmts.get(&key) { return Some(x.clone()) }
         unsafe {
             let (n, wt) = if self.fonts.is_some() {
-                (ft.fam[match f { F::Reg => 0, F::Med => 1, F::Semi => 2, F::Disp => 3, F::X => 4 }], DWRITE_FONT_WEIGHT_NORMAL)
+                (match f { F::Reg => w!("OsR"), F::Med => w!("OsM"), F::Semi => w!("OsS"), F::Disp => w!("OsD") }, DWRITE_FONT_WEIGHT_NORMAL)
             } else {
-                ("Segoe UI", match f { F::Reg => DWRITE_FONT_WEIGHT_NORMAL, F::Med => DWRITE_FONT_WEIGHT_MEDIUM, _ => DWRITE_FONT_WEIGHT_SEMI_BOLD })
+                (w!("Segoe UI"), match f { F::Reg => DWRITE_FONT_WEIGHT_NORMAL, F::Med => DWRITE_FONT_WEIGHT_MEDIUM, _ => DWRITE_FONT_WEIGHT_SEMI_BOLD })
             };
-            let n: Vec<u16> = n.encode_utf16().chain(Some(0)).collect();
-            let t = self.dw.CreateTextFormat(PCWSTR(n.as_ptr()), self.fonts.as_ref(), wt, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ru-ru")).ok()?;
+            let t = self.dw.CreateTextFormat(n, self.fonts.as_ref(), wt, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ru-ru")).ok()?;
             self.fmts.insert(key, t.clone());
             Some(t)
         }
@@ -510,7 +398,7 @@ impl Gfx {
         use std::hash::{Hash, Hasher};
         let mut hs = std::collections::hash_map::DefaultHasher::new();
         s.hash(&mut hs);
-        let key = (hs.finish(), f, (size * 8.) as u32, (w * 4.) as u32, (h * 4.) as u32, al, wrap, self.fonts_now.id);
+        let key = (hs.finish(), f, (size * 8.) as u32, (w * 4.) as u32, (h * 4.) as u32, al, wrap);
         let fr = self.frame;
         if let Some(l) = self.layouts.get_mut(&key) { l.1 = fr; return Some(l.0.clone()) }
         let t = self.fmt(f, size)?;
@@ -535,64 +423,6 @@ impl Gfx {
             unsafe { self.dc.DrawTextLayout(Vector2 { X: a.x, Y: a.y }, &l, self.br(c), if wrap { D2D1_DRAW_TEXT_OPTIONS_CLIP } else { D2D1_DRAW_TEXT_OPTIONS_NONE } | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT); }
         }
     }
-    /// Text by its baseline, the way drawings give it. `x` is the left edge, the middle or the right edge, by `al`.
-    pub fn at(&mut self, s: &str, x: f32, base: f32, w: f32, f: F, size: f32, c: Col, al: Al) {
-        let key = (f, (size * 8.) as u32, self.fonts_now.id);
-        let (lh, bl) = match self.bases.get(&key) { Some(v) => *v, None => {
-            let mut v = (size * 1.2, size * 0.93);
-            if let Some(l) = self.layout("Hg", f, size, 400., size * 2., Al::L, false) { unsafe { let mut m = [DWRITE_LINE_METRICS::default(); 1]; let mut n = 0; if l.GetLineMetrics(Some(&mut m), &mut n).is_ok() && m[0].height > 0. { v = (m[0].height, m[0].baseline); } } }
-            self.bases.insert(key, v); v } };
-        let h = size * 2.; let y = base - bl - (h - lh) / 2.;
-        let x = match al { Al::L => x, Al::C => x - w / 2., Al::R => x - w };
-        self.text(s, r(x, y, w, h), f, size, c, al);
-    }
-    /// A line with letters set closer (or wider) by `ls` of the size; gives its width.
-    pub fn trk(&mut self, s: &str, x: f32, base: f32, f: F, size: f32, ls: f32, c: Col, al: Al) -> f32 {
-        let v: Vec<(String, f32)> = s.chars().map(|ch| { let t = ch.to_string(); let w = self.width(&t, f, size); (t, w) }).collect();
-        let tw: f32 = v.iter().map(|x| x.1 + ls * size).sum::<f32>() - ls * size;
-        let mut x = match al { Al::L => x, Al::C => x - tw / 2., Al::R => x - tw };
-        for (t, w) in v { self.at(&t, x, base, w + size, f, size, c, Al::L); x += w + ls * size; }
-        tw
-    }
-    unsafe fn stops(&self, st: &[(f32, Col)]) -> Option<ID2D1GradientStopCollection> {
-        let v: Vec<_> = st.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: self.map(*c).f(self.op) }).collect();
-        let rt: &ID2D1RenderTarget = &self.dc; unsafe { rt.CreateGradientStopCollection(&v, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok() }
-    }
-    /// A circle filled with light from the point (cx, cy) spreading over `rr`.
-    pub fn rgrad(&self, x: f32, y: f32, rad: f32, cx: f32, cy: f32, rr: f32, st: &[(f32, Col)]) {
-        unsafe {
-            let Some(gs) = self.stops(st) else { return };
-            let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: cx, Y: cy }, gradientOriginOffset: Vector2 { X: 0., Y: 0. }, radiusX: rr, radiusY: rr };
-            if let Ok(b) = self.dc.CreateRadialGradientBrush(&p, None, &gs) { self.dc.FillEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: rad, radiusY: rad }, &b); }
-        }
-    }
-    /// A rounded box (radius as is) filled along the line from `a` to `b`.
-    pub fn lgrad(&self, q: R, rad: f32, a: (f32, f32), b: (f32, f32), st: &[(f32, Col)]) {
-        unsafe {
-            let Some(gs) = self.stops(st) else { return };
-            let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: a.0, Y: a.1 }, endPoint: Vector2 { X: b.0, Y: b.1 } };
-            let rad = rad.min(q.h / 2.).min(q.w / 2.);
-            if let Ok(br) = self.dc.CreateLinearGradientBrush(&p, None, &gs) { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: q.f(), radiusX: rad, radiusY: rad }, &br); }
-        }
-    }
-    /// A circle's edge drawn with a gradient from its top left to its bottom right (a metal rim).
-    pub fn rim(&self, x: f32, y: f32, rad: f32, w: f32, st: &[(f32, Col)]) {
-        unsafe {
-            let Some(gs) = self.stops(st) else { return };
-            let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: x - rad, Y: y - rad }, endPoint: Vector2 { X: x + rad, Y: y + rad } };
-            if let Ok(br) = self.dc.CreateLinearGradientBrush(&p, None, &gs) { self.dc.DrawEllipse(&D2D1_ELLIPSE { point: Vector2 { X: x, Y: y }, radiusX: rad, radiusY: rad }, &br, w, None); }
-        }
-    }
-    /// Drawing into a picture of its own, between frames: `s` pixels to a unit.
-    pub fn off_begin(&mut self, w: u32, h: u32, s: f32) -> Option<(ID2D1Bitmap1, f32)> {
-        unsafe {
-            let bp = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96., bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET, ..Default::default() };
-            let b = self.dc.CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &bp).ok()?;
-            self.dc.SetTarget(&b); self.dc.BeginDraw(); self.dc.SetTransform(&Matrix3x2 { M11: 1., M12: 0., M21: 0., M22: 1., M31: 0., M32: 0. }); self.dc.Clear(Some(&D2D1_COLOR_F { r: 0., g: 0., b: 0., a: 0. }));
-            let old = self.s; self.s = s; self.xf(1., 0., 0., 0., 0.); self.op = 1.; Some((b, old))
-        }
-    }
-    pub fn off_end(&mut self, old: f32) -> bool { self.s = old; unsafe { let ok = self.dc.EndDraw(None, None).is_ok(); self.dc.SetTarget(None); ok } }
     /// Height of `s` wrapped to `w`.
     pub fn text_h(&mut self, s: &str, f: F, size: f32, w: f32) -> f32 {
         let Some(l) = self.layout(s, f, size, w, 4000., Al::L, true) else { return 0. };
@@ -741,7 +571,7 @@ unsafe fn load_fonts(dw: &IDWriteFactory) -> Result<(IDWriteFontCollection, IDWr
     let l = f.CreateInMemoryFontFileLoader()?;
     f.RegisterFontFileLoader(&l)?;
     let b: IDWriteFontSetBuilder1 = f.CreateFontSetBuilder()?;
-    for d in [&include_bytes!("../assets/OsR.otf")[..], include_bytes!("../assets/OsM.otf"), include_bytes!("../assets/OsS.otf"), include_bytes!("../assets/OsD.otf")].into_iter().chain(EXTRA_FONTS.get().map(|x| x.iter().copied()).into_iter().flatten()) {
+    for d in [&include_bytes!("../assets/OsR.otf")[..], include_bytes!("../assets/OsM.otf"), include_bytes!("../assets/OsS.otf"), include_bytes!("../assets/OsD.otf")] {
         let ff = l.CreateInMemoryFontFileReference(&f, d.as_ptr() as *const _, d.len() as u32, None)?;
         b.AddFontFile(&ff)?;
     }

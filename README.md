@@ -80,11 +80,6 @@ Drop folders on the island to keep them on the shelf. A two-ring timer, a to-do 
 
 <p align="center"><img src="docs/img/tools.png" alt="Tools" width="100%"></p>
 
-### Themes
-Seven themes on the Themes tab, from clear glass to watch dials, a radio and a poster. Colours, type, shapes and the layout of Home change; everything keeps working the same.
-
-<p align="center"><img src="docs/img/themes.png" alt="Themes" width="100%"></p>
-
 ### Settings and updates
 The glass density, auto-hiding, the layout hint, what is visible in screen recordings — and updates: Capsule checks GitHub on its own and updates itself in one click.
 

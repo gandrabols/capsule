@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod calc; mod themes; mod clean; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod p2p; mod lan; mod sfx; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod calc; mod clean; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod p2p; mod lan; mod sfx; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -41,7 +41,6 @@ fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_m
 fn now() -> Now { let t = unsafe { GetLocalTime() }; Now { y: t.wYear as i32, mo: t.wMonth as u32, d: t.wDay as u32, wd: (t.wDayOfWeek as u32 + 6) % 7, h: t.wHour as u32, mi: t.wMinute as u32 } }
 
 fn main() {
-    let _ = gfx::EXTRA_FONTS.set(&themes::FONT_FILES);
     let a: Vec<String> = std::env::args().collect();
     if a.get(1).map(|s| s == "--shot").unwrap_or(false) { shot::run(&a[2..]); return }
     #[cfg(feature = "diag")]
@@ -145,7 +144,7 @@ unsafe fn run() -> Result<()> {
     let _ = RegisterDragDrop(probe, &pdt);
     stash::watch(hit, s);
     keys::watch(hit);
-    u.stash.tint = u.app.cfg.tint; u.stash.plain = !u.app.needs_back(); u.stash.theme = u.app.theme;
+    u.stash.tint = u.app.cfg.tint; u.stash.plain = u.app.cfg.visible;
     u.stash.restore(); u.st_busy = true;
     #[cfg(feature = "diag")] diag(&format!("dropreg {_rd:?}"));
     let _ = ShowWindow(view, SW_SHOWNOACTIVATE);
@@ -282,7 +281,7 @@ impl Ui {
         self.app.shelf_add(f); self.app.cfg.save(); self.dirty = true;
     }
     fn start_capture(&mut self) {
-        capture::set_run(self.app.needs_back() && !self.app.fully_hidden());
+        capture::set_run(!self.app.cfg.visible && !self.app.fully_hidden());
         self.stop = Default::default();
         capture::start(self.bus.clone(), self.vx, 0, self.app.g.w, self.app.g.h, self.stop.clone());
     }
@@ -337,7 +336,7 @@ impl Ui {
         if self.probe_at.is_none() { return }
         self.probe_stop();
         let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); }
-        self.stash.tint = self.app.cfg.tint; self.stash.plain = !self.app.needs_back(); self.stash.theme = self.app.theme;
+        self.stash.tint = self.app.cfg.tint; self.stash.plain = self.app.cfg.visible;
         self.stash.show_at(p); self.st_busy = true;
         #[cfg(feature = "diag")] diag(&format!("shake at {} {}", p.x, p.y));
     }
@@ -391,7 +390,7 @@ impl Ui {
         if !self.st_busy && self.stash.stale() { self.st_busy = self.stash.look(); }
         if self.st_busy && self.stash.animating() {
             let dt = self.st_last.elapsed().as_secs_f32(); self.st_last = Instant::now();
-            self.stash.tint = self.app.cfg.tint; self.stash.plain = !self.app.needs_back(); self.stash.theme = self.app.theme;
+            self.stash.tint = self.app.cfg.tint; self.stash.plain = self.app.cfg.visible;
             self.st_busy = self.stash.frame(if dt > 0.1 { 1. / 60. } else { dt }, self.app.l.desk.as_ref());
         } else {
             self.st_last = Instant::now();
@@ -493,7 +492,7 @@ impl Ui {
         let v = self.app.rect();
         for (i, x) in [v.x, v.y, v.w, v.h].into_iter().enumerate() { capture::REG[i].store((x * s) as i32, Relaxed); }
         capture::FPS.store(if self.app.open { 30 } else { 15 }, Relaxed);
-        capture::set_run(self.app.needs_back() && !self.app.fully_hidden());
+        capture::set_run(!self.app.cfg.visible && !self.app.fully_hidden());
         stash::edge_zone(self.vx + ((WW / 2. - 150.) * self.scale) as i32, self.vx + ((WW / 2. + 150.) * self.scale) as i32);
         let m = self.app.meter();
         if m != self.meter { self.meter = m; if let Some(a) = &self.app.l.audio { let _ = a.send(audio::Cmd::Meter(m)); } }
@@ -578,7 +577,7 @@ impl Ui {
                     Act::Paste => if let Some(s) = clip_text(self.hit) { self.app.paste(&s); self.dirty = true; },
                     Act::Icons => { desk::toggle_icons(); self.app.cfg.hid_icons = !self.app.icons_on; self.app.cfg.save(); }
                     Act::Autostart(b) => autostart_set(b),
-                    Act::Capture => { self.affinity(); self.st_busy = true; capture::KICK.store(true, Relaxed); self.stash.plain = !self.app.needs_back(); self.stash.theme = self.app.theme; if self.app.cfg.visible { self.app.g.backdrop = None; } self.dirty = true; self.sync(); }
+                    Act::Capture => { self.affinity(); self.st_busy = true; capture::KICK.store(true, Relaxed); self.stash.plain = self.app.cfg.visible; if self.app.cfg.visible { self.app.g.backdrop = None; } self.dirty = true; self.sync(); }
                     Act::Save => self.app.cfg.save(),
                     Act::Beep => { let _ = windows::Win32::Media::Audio::PlaySoundW(w!("Notification.Looping.Alarm2"), None, windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC); }
                     Act::CatchKey(a) => keys::catch(a),

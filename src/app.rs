@@ -2,15 +2,13 @@ use crate::bus::*;
 use crate::gfx::*;
 use crate::icons::{self, Icon};
 use crate::{audio, desk, media, sys};
-use crate::themes::{self, Home, Theme, Tile};
-#[path = "homes.rs"] mod homes;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
-pub const WW: f32 = 1020.;
-pub const WH: f32 = 626.;
+pub const WW: f32 = 900.;
+pub const WH: f32 = 580.;
 pub const TOP: f32 = 8.;
 
 static PLAY: Icon = &[0., 7.5, 5., 1., 18.5, 12., 1., 7.5, 19., 3.];
@@ -73,7 +71,7 @@ fn sm(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0., 1.)
 fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Tab { Home, Desk, Shelf, Tools, Friends, Themes, Set }
+pub enum Tab { Home, Desk, Shelf, Tools, Friends, Set }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Focus { Search, Task, City, Note, Tr, Name, Code, Msg, Calc }
 #[derive(Clone, PartialEq, Debug)]
@@ -88,7 +86,7 @@ pub struct In { pub m: (f32, f32), pub inside: bool, pub down: bool, pub press: 
 
 struct Hit { over: bool, h: f32, p: f32, click: bool, held: bool }
 
-pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 2], pub sounds: bool, pub theme: String, pub lan_mine: Vec<(String, String)> }
+pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 2], pub sounds: bool, pub lan_mine: Vec<(String, String)> }
 impl Cfg {
     fn path() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME).join("config.json") }
     /// settings from earlier versions, when the program was called Fuckin Island or Ostrov
@@ -109,7 +107,7 @@ impl Cfg {
             timer_s: v["timer_s"].as_u64().map(|x| x as u32).unwrap_or(v["timer"].as_u64().unwrap_or(25) as u32 * 60), hid_icons: b("hid_icons", false),
             dock: v["dock"].as_array().map(|a| a.iter().filter_map(|t| Some((t["n"].as_str()?.into(), t["p"].as_str()?.into()))).collect()),
             stash: v["stash"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
-            stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true), theme: v["theme"].as_str().unwrap_or("glass").into(),
+            stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true),
             keys: { let mut k = crate::keys::DEFAULTS; if let Some(a) = v["keys"].as_array() { for (i, x) in a.iter().take(2).enumerate() { if let Some(x) = x.as_u64() { k[i] = x as u32; } } } k },
             lan_mine: v["lan_mine"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["a"].as_str().unwrap_or("").into()))).collect()).unwrap_or_default(),
             notes: v["notes"].as_array().map(|a| a.iter().filter_map(|t| Some((t["d"].as_str()?.into(), t["t"].as_str()?.into()))).collect()).unwrap_or_default(),
@@ -120,7 +118,7 @@ impl Cfg {
             "tasks": self.tasks.iter().map(|t| serde_json::json!({"t": t.0, "d": t.1})).collect::<Vec<_>>(), "shelf": self.shelf, "uses": self.uses, "timer_s": self.timer_s, "hid_icons": self.hid_icons,
             "dock": self.dock.as_ref().map(|d| d.iter().map(|t| serde_json::json!({"n": t.0, "p": t.1})).collect::<Vec<_>>()),
             "notes": self.notes.iter().map(|t| serde_json::json!({"d": t.0, "t": t.1})).collect::<Vec<_>>(),
-            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds, "theme": self.theme,
+            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds,
             "lan_mine": self.lan_mine.iter().map(|t| serde_json::json!({"k": t.0, "a": t.1})).collect::<Vec<_>>()});
         let p = Self::path();
         let _ = std::fs::create_dir_all(p.parent().unwrap());
@@ -152,7 +150,7 @@ pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring, mo: Motion,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 7], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, lan: Vec<crate::lan::Dev>, fr_mode: u8, pub lan_alias: String, catching: Option<usize>, saved_lbl: &'static str,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, lan: Vec<crate::lan::Dev>, fr_mode: u8, pub lan_alias: String, catching: Option<usize>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool, job_info: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
@@ -165,11 +163,7 @@ pub struct App {
     pub tr: Option<Tr>, tr_in: String, tr_id: u64,
     pub jobs: Vec<Job>,
     pub upd: Option<(String, String, String)>, pub upd_st: u8, upd_p: f32, upd_err: String, upd_told: String, pub tour: Option<u8>,
-    pub autostart: bool, /// the look: which of themes::ALL, its painted background, small pictures of the backgrounds for the list
-    pub theme: usize, scene: Option<(u64, ID2D1Bitmap1)>, thumbs: HashMap<u64, ID2D1Bitmap1>, dock_at: usize, cover_off: f32,
-    /// where the drawing being drawn lies in the window (scale, left, top); the opening motion around it; search field asked for by its button; colours of the icons; the cover as a few letters
-    vw: (f32, f32, f32), grow: (f32, f32, f32, f32), finding: bool, tints: HashMap<String, [f32; 3]>, ascii: Vec<f32>, shots: Vec<Option<ID2D1Bitmap1>>, shot_for: (usize, u32), making: bool, pub cards: [R; themes::ALL.len()],
-    pub icons_on: bool, pub dark: bool, results: Vec<Item>, pub back_dirty: bool,
+    pub autostart: bool, pub icons_on: bool, pub dark: bool, results: Vec<Item>, pub back_dirty: bool,
 }
 
 fn id(n: &str, i: usize) -> u64 { let mut h = 0xcbf29ce484222325u64 ^ (i as u64 + 1).wrapping_mul(0x9E3779B97F4A7C15); for b in n.bytes() { h = (h ^ b as u64).wrapping_mul(0x100000001b3); } h }
@@ -245,13 +239,13 @@ impl App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.), mo: Motion::default(),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 7], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), catching: None, saved_lbl: "Скачано", hover_since: None, peek: false, job_info: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), catching: None, saved_lbl: "Скачано", hover_since: None, peek: false, job_info: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), calc_in: String::new(), calc_done: false, junk: None, junk_at: None, junk_busy: 0, junk_bin: false, junk_freed: None, city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
             audio: Audio::default(), vol_drag: None, stats: Stats::default(), weather: Weather::default(), desk: vec![], apps: vec![], icons: HashMap::new(),
             now: Now::default(), cal_off: 0, clips: vec![], timer_end: None, timer_left: m * 60., timer_total: m * 60., tr: None, tr_in: String::new(), tr_id: 0, jobs: vec![], upd: None, upd_st: 0, upd_p: 0., upd_err: String::new(), upd_told: String::new(), tour: None,
-            autostart: false, icons_on: true, dark: true, results: vec![], back_dirty: true, theme: themes::by_key(&cfg.theme), scene: None, thumbs: HashMap::new(), dock_at: usize::MAX, cover_off: 0., vw: (1., 0., 0.), grow: (1., 0., 0., 0.), finding: false, tints: HashMap::new(), ascii: vec![], shots: vec![], shot_for: (0, 0), making: false, cards: [r(0., 0., 0., 0.); themes::ALL.len()], cfg,
+            autostart: false, icons_on: true, dark: true, results: vec![], back_dirty: true, cfg,
         }
     }
 
@@ -278,7 +272,7 @@ impl App {
                 true
             }
             Ev::Media(m) => { let re = m.title != self.media.title || m.playing != self.media.playing || m.on != self.media.on || self.open || self.peek; self.media = m; re }
-            Ev::Art(_, a) => { match a { Some((w, h, px, c)) => { self.ascii = homes::letters(w, h, &px); self.art = self.g.bitmap(w, h, &px); self.art_px = Some((w, h, px)); self.acc = c; } None => { self.art = None; self.art_px = None; self.acc = [0.8, 0.85, 1.]; } } true }
+            Ev::Art(_, a) => { match a { Some((w, h, px, c)) => { self.art = self.g.bitmap(w, h, &px); self.art_px = Some((w, h, px)); self.acc = c; } None => { self.art = None; self.art_px = None; self.acc = [0.8, 0.85, 1.]; } } true }
             Ev::Audio(a, ext) => { if self.vol_drag.is_none() { self.audio = a; } if ext && !self.open && !self.peek { self.toast(Toast::Volume, 1.6); } true }
             Ev::Device(n) => { if !n.is_empty() { self.toast(Toast::Device(n.split(" (").next().unwrap_or(&n).to_string()), 2.6); } true }
             // silence with the bars already down: nothing to redraw
@@ -301,7 +295,7 @@ impl App {
                 self.open
             }
             Ev::Apps(v) => { self.apps = v; self.refilter(); self.open }
-            Ev::Icon(p, px) => { if let Some(x) = &px { self.tints.insert(p.clone(), media::accent(&x.2)); } let b = px.and_then(|(w, h, v)| self.g.bitmap(w, h, &v)); self.icons.insert(p, b); self.open }
+            Ev::Icon(p, px) => { let b = px.and_then(|(w, h, v)| self.g.bitmap(w, h, &v)); self.icons.insert(p, b); self.open }
             Ev::Shared(h) => { if !self.cfg.visible && self.g.open_shared(h).is_ok() { self.back_dirty = true; } true }
             Ev::Backdrop => { self.back_dirty = true; !self.tucked() }
             Ev::BackdropLost => false,
@@ -328,9 +322,9 @@ impl App {
         if self.catching.take().is_some() { self.acts.push(Act::CatchKey(None)); }
         self.open = o; self.peek = false; self.keep = false; self.day = None; self.note_in.clear(); self.dock_drag = None; self.hover_since = None; self.active = 0;
         if o {
-            self.toast = None; self.job_info = false; self.finding = false; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
+            self.toast = None; self.job_info = false; self.search.clear(); self.focus = Focus::Search; self.tr = None; self.scroll = (0., 0.); self.sel = 0; self.cal_off = 0;
             self.icons_on = desk::icons_visible();
-            if matches!(self.tab, Tab::Set | Tab::Themes) { self.tab = Tab::Home; }
+            if self.tab == Tab::Set { self.tab = Tab::Home; }
             self.tt.v = 1.; self.tt.t = 1.;
             let (w, h) = self.target();
             // the glass spreads first, then pours down, with a little give at the end
@@ -352,7 +346,7 @@ impl App {
     pub fn go(&mut self, t: Tab) {
         if t == self.tab && self.search.is_empty() { return }
         self.dir = if (t as i32) > (self.tab as i32) { 1. } else { -1. };
-        self.day = None; self.note_in.clear(); self.finding = false;
+        self.day = None; self.note_in.clear();
         self.tab = t; self.search.clear(); self.focus = Focus::Search; self.scroll = (0., 0.); self.sel = 0;
         if t == Tab::Friends { self.p2p_up(); if self.naming { self.focus = Focus::Name; } }
         self.tt = Spring::new(0., 0.28, 1.); self.tt.t = 1.;
@@ -366,7 +360,7 @@ impl App {
     fn target(&self) -> (f32, f32) {
         if self.open {
             if let Some(t) = &self.tr { return (640., t.h) }
-            return self.panel_size();
+            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Tools => (760., 424.), Tab::Set => (760., 485.), Tab::Friends => (760., if self.fr_msg.is_some() { 500. } else { 422. }), _ => (760., 372.) } };
         }
         if self.dropping { return ([0., 0., 430., 600.][self.zones().len()], 104.) }
         if !self.asks.is_empty() && !self.toast_on() { return (if self.asks[0].kind == 2 { 540. } else { 460. }, 44.) }
@@ -376,10 +370,8 @@ impl App {
         if !self.jobs.is_empty() { return if self.job_info && !self.jobs.is_empty() { (420., 68.) } else { (380., 40.) } }
         if self.peek && self.media_c() { return (376., 72.) }
         let hv = if self.inp.inside { (10., 4.) } else { (0., 0.) };
-        let (pw, ph) = self.th().lay.pill;
-        let b = if self.media_c() { pw } else if self.weather.ok { 158. } else { 150. };
-        let b = if self.th().home == Home::Glass || self.media_c() { b } else { b + (ph - 36.).max(0.) * 1.5 };
-        (b + hv.0, ph + hv.1)
+        let b = if self.media_c() { 252. } else if self.weather.ok { 158. } else { 150. };
+        (b + hv.0, 36. + hv.1)
     }
     /// island rect in window DIPs
     pub fn rect(&self) -> R { r(WW / 2. - self.w.v / 2., self.y.v, self.w.v, self.h.v) }
@@ -525,9 +517,9 @@ impl App {
             let txt = self.focus != Focus::Search || !self.search.is_empty();
             let s = self.fstr(self.focus).to_string();
             match k & 0xFF {
-                0x1B => if self.tr.is_some() { self.set_open(false) } else if self.day.is_some() { self.close_day() } else if self.focus == Focus::Msg { self.fr_msg = None; self.focus = Focus::Search } else if self.focus != Focus::Search { self.focus = Focus::Search } else if !self.search.is_empty() { self.search.clear(); self.typed() } else if self.finding { self.finding = false; self.busy = true } else { self.set_open(false) },
+                0x1B => if self.tr.is_some() { self.set_open(false) } else if self.day.is_some() { self.close_day() } else if self.focus == Focus::Msg { self.fr_msg = None; self.focus = Focus::Search } else if self.focus != Focus::Search { self.focus = Focus::Search } else if !self.search.is_empty() { self.search.clear(); self.typed() } else { self.set_open(false) },
                 0x09 if self.tr.is_some() => {}
-                0x09 => { let t = [Tab::Home, Tab::Desk, Tab::Shelf, Tab::Tools, Tab::Friends, Tab::Themes, Tab::Set]; let i = t.iter().position(|x| *x == self.tab).unwrap(); self.go(t[(i + 1) % 7]); }
+                0x09 => { let t = [Tab::Home, Tab::Desk, Tab::Shelf, Tab::Tools, Tab::Friends, Tab::Set]; let i = t.iter().position(|x| *x == self.tab).unwrap(); self.go(t[(i + 1) % 6]); }
                 0x0D if sh && self.focus == Focus::Tr => self.ed_replace("\n"),
                 0x0D => match self.focus {
                     Focus::Search => if let Some(i) = self.results.get(self.sel).cloned() { self.launch(i) },
@@ -720,7 +712,7 @@ impl App {
         for (i, d) in self.lan.clone().into_iter().enumerate() {
             if y + 40. > rt.bottom() - 62. { break }
             let row = r(rt.x + 8., y, rt.w - 16., 40.); y += 44.;
-            self.fr_rows.push((format!("lan:{}", d.key), self.out(row)));
+            self.fr_rows.push((format!("lan:{}", d.key), row));
             let h = self.hit(id("lan", i), row);
             let hot = h.over && (self.dropping || !self.fr_send.is_empty());
             self.g.rrect(row, 14., if hot { blue.a(0.22) } else { white(0.05 * h.h) });
@@ -784,17 +776,16 @@ impl App {
     /// A round avatar: the first letter on a colour of its own for each name.
     fn avatar(&mut self, name: &str, cx: f32, cy: f32, rad: f32) {
         let h = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
-        let cols = [0x64D2FE, 0xFF9F0B, 0x30D158, 0xBF5AF2, 0xFF375F, 0xFFD60B, 0x5E5CE6, 0x66D4CF];
+        let cols = [0x64D2FF, 0xFF9F0A, 0x30D158, 0xBF5AF2, 0xFF375F, 0xFFD60A, 0x5E5CE6, 0x66D4CF];
         let c = rgb(cols[(h % 8) as usize]);
-        let plain = matches!(self.th().key, "graphite" | "terminal" | "poster");
-        self.g.circle(cx, cy, rad, if self.theme == 0 { c.a(0.85) } else if plain { white(0.92) } else { c });
+        self.g.circle(cx, cy, rad, c.a(0.85));
         let l: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        self.g.text(&l, r(cx - rad, cy - rad, rad * 2., rad * 2.), F::Semi, rad * 0.95, if plain { rgb(0x15161A) } else { rgb(0x141519) }, Al::C);
+        self.g.text(&l, r(cx - rad, cy - rad, rad * 2., rad * 2.), F::Semi, rad * 0.95, rgb(0x15161A), Al::C);
     }
     fn friendst(&mut self, b: R) {
         let blue = rgb(0x64D2FF);
         // me: name, invite code, a code from a friend
-        let l = r(b.x, b.y, 372., b.h); self.tile(l, 1, "я");
+        let l = r(b.x, b.y, 372., b.h); self.tile(l);
         self.avatar(&self.me.clone(), l.x + 38., l.y + 38., 22.);
         if self.naming || self.focus == Focus::Name {
             self.g.text("Как тебя называть?", r(l.x + 72., l.y + 10., 280., 20.), F::Med, 12.5, T2, Al::L);
@@ -834,7 +825,7 @@ impl App {
         if h.click { self.code_go(); }
         self.g.text("Ctrl + V — вставить. Друг увидит запрос и примет его.", r(l.x + 18., y + 68., 340., 18.), F::Reg, 11.5, T3, Al::L);
         // friends
-        let rt = r(b.x + 384., b.y, 340., b.h); self.tile(rt, 0, "друзья");
+        let rt = r(b.x + 384., b.y, 340., b.h); self.tile(rt);
         let n = self.friends.len();
         // two lists in one place: friends anywhere, devices on this Wi-Fi
         let f_lbl = if !self.asks.is_empty() { format!("Друзья ({})", self.asks.len()) } else { "Друзья".into() };
@@ -913,7 +904,7 @@ impl App {
             shown += 1;
             let row = r(rt.x + 8., y, rt.w - 16., rh);
             let top = r(row.x, row.y, row.w, 40.);
-            self.fr_rows.push((fid.clone(), self.out(row)));
+            self.fr_rows.push((fid.clone(), row));
             let h = self.hit(id("fr", i), top);
             let hot = h.over && (drop_over || !self.fr_send.is_empty());
             self.g.rrect(row, 14., if hot { blue.a(0.22) } else if chat { white(0.06) } else { white(0.05 * h.h) });
@@ -1100,37 +1091,7 @@ impl App {
         let p = self.ease(k ^ 0x55aa, if held && over { 1. } else { 0. }, 26.);
         Hit { over, h, p, click, held }
     }
-    pub fn th(&self) -> &'static Theme { &themes::ALL[self.theme] }
-    /// Whether the picture of what is behind the island is needed at all.
-    pub fn needs_back(&self) -> bool { !self.cfg.visible && self.th().glassy() }
-    pub fn set_theme(&mut self, i: usize) {
-        if i == self.theme { return }
-        self.theme = i; self.cfg.theme = self.th().key.into(); self.scene = None; self.back_dirty = true;
-        self.tt = Spring::new(0.35, 0.34, 1.); self.tt.t = 1.; self.busy = true; self.acts.push(Act::Capture); self.acts.push(Act::Save);
-    }
-    /// A colour on its way to another, both as the theme shows them.
-    fn mx(&self, a: Col, b: Col, t: f32) -> Col { if self.theme == 0 { mixc(a, b, t) } else { mixc(self.g.map(a), self.g.map(b), t) } }
-    /// What is drawn over a filled "on" colour: white, or dark where that colour is a pale one.
-    fn on_ok(&self) -> Col { let c = rgb(self.g.pal.ok); if c.0 * 0.299 + c.1 * 0.587 + c.2 * 0.114 > 0.62 { rgb(0x15161A) } else { pure(1.) } }
-    /// Accent for music: the colour of the cover, or the theme's own.
-    fn acol(&self) -> Col { if self.th().album { Col(self.acc_v[0], self.acc_v[1], self.acc_v[2], 1.) } else { rgb(0x64D2FF) } }
-    /// The box things sit in. `slot` picks a colour where the theme has several: 1 lime, 2 orange, 3 strong, 4 white.
-    fn tile(&mut self, a: R, slot: u8, name: &str) {
-        let t = self.th(); self.g.pal = t.pal;
-        match t.tile {
-            Tile::Soft if t.home == Home::Poster && slot == 3 => { self.g.rrect(a, t.tile_rad, rgb(0x140B08)); self.g.pal = themes::P_POSTER_IN; }
-            Tile::Soft => { self.g.rrect(a, t.tile_rad, white(0.075)); if t.tile_line > 0. { self.g.rline(a, t.tile_rad, white(t.tile_line), 1.); } }
-            Tile::Solid(c, sh) => {
-                if sh > 0. { self.g.shadow(a, t.tile_rad, 4., 12., sh); }
-                self.g.rrect(a, t.tile_rad, rgb(c)); if t.tile_line > 0. { self.g.rline(a, t.tile_rad, white(t.tile_line), 1.); }
-            }
-            Tile::Line => {
-                self.g.rline(a, t.tile_rad, white(t.tile_line), 1.);
-                // the name of the box sits in its top edge
-                if t.key == "terminal" && !name.is_empty() { let w = self.g.width(name, F::Med, 10.5); self.g.rect(r(a.x + 10., a.y - 1., w + 10., 3.), rgb(0x050806)); self.g.text(name, r(a.x + 15., a.y - 8., w + 6., 15.), F::Med, 10.5, rgb(0x64D2FF).a(0.85), Al::L); }
-            }
-        }
-    }
+    fn tile(&self, a: R) { self.g.rrect(a, 22., white(0.075)); self.g.rline(a, 22., white(0.06), 1.); }
     fn rbtn(&mut self, n: &str, i: usize, ic: Icon, cx: f32, cy: f32, rad: f32, sz: f32, c: Col) -> bool {
         let h = self.hit(id(n, i), r(cx - rad, cy - rad, rad * 2., rad * 2.));
         self.g.circle(cx, cy, rad * (1. - 0.06 * h.p), white(0.14 * h.h));
@@ -1161,7 +1122,7 @@ impl App {
         let t = self.ease(id(n, 1), if on { 1. } else { 0. }, 18.);
         self.g.rrect(a, 14., white(0.18)); self.g.rrect(a, 14., rgb(0x34C759).a(t));
         let w = 24. + 4. * h.p;
-        self.g.rrect(r(mix(x + 2., x + 44. - w, t), y + 2., w, 24.), 12., mixc(pure(1.), self.on_ok(), t));
+        self.g.rrect(r(mix(x + 2., x + 44. - w, t), y + 2., w, 24.), 12., white(1.));
         h.click
     }
     fn input(&mut self, n: &str, a: R, f: Focus, hint: &str, ic: Option<Icon>) {
@@ -1200,7 +1161,7 @@ impl App {
         else { self.g.rrect(a, rad, white(0.12)); self.g.icon(icons::MUSIC, a.cx(), a.cy(), a.w * 0.46, T2, (a.w * 0.035).clamp(1.5, 3.), false); }
     }
     fn eq(&mut self, cx: f32, cy: f32, h: f32, n: usize) {
-        let c = self.acol();
+        let c = Col(self.acc_v[0], self.acc_v[1], self.acc_v[2], 1.);
         for i in 0..n { let bh = (3. + (h - 3.) * self.bars[i]).max(3.); self.g.rrect(r(cx + (i as f32 - (n as f32 - 1.) / 2.) * 4.6 - 1.4, cy - bh / 2., 2.8, bh), 1.4, c); }
     }
 
@@ -1248,43 +1209,37 @@ impl App {
         let dx = self.mo.lean + self.mo.shiver() + self.mo.jx;
         let hh = rc0.h * sy; let ww = rc0.w * sx;
         let rc = r(rc0.cx() - ww / 2. + dx, rc0.y + self.mo.jy.min(0.) * 0.6 + (rc0.h - hh) * 0.15, ww, hh);
-        let th = self.th();
-        self.g.fonts_now = th.fonts; self.g.round = th.round;
-        let rad = (rc.h / 2.).min(mix(if self.toast_on() || self.peek { th.pill_rad.min(24.) } else { th.pill_rad }, self.ease_rad(), o)).min(rc.w / 2.);
+        let rad = (rc.h / 2.).min(mix(22., 38., o)).min(rc.w / 2.);
         let bt = self.bub.v; let br = 18. * bt.clamp(0., 1.2);
         let bx = mix(rc.right() - 20., rc.right() + 8. + 18., bt);
-        let acc = if self.media.on && self.art.is_some() && self.theme == 0 { (if self.media.playing { 0.26 } else { 0.12 }) * if self.open && self.tab != Tab::Home { 0.35 } else { 1. } } else { 0. };
+        let acc = if self.media.on && self.art.is_some() { (if self.media.playing { 0.26 } else { 0.12 }) * if self.open && self.tab != Tab::Home { 0.35 } else { 1. } } else { 0. };
         let acc = self.ease(id("acc", 0), acc, 6.);
-        let light = self.ease(id("light", 0), if self.inp.inside && self.theme == 0 { 1. } else { 0. }, 9.);
+        let light = self.ease(id("light", 0), if self.inp.inside { 1. } else { 0. }, 9.);
         let m = 46.;
-        let solid = !th.glassy();
-        let has = self.g.backdrop.is_some() && !self.cfg.visible && !solid;
+        let has = self.g.backdrop.is_some() && !self.cfg.visible;
         // density: 0 is almost clear glass, 1 is nearly solid
         let dn = self.cfg.tint.clamp(0., 1.);
         let two = |a: f32, b: f32, c: f32| if dn < 0.5 { mix(a, b, dn * 2.) } else { mix(b, c, dn * 2. - 1.) };
         let body = if has { two(0., mix(0.48, 0.54, o), 0.97) } else { 0.82 };
-        // a light glass has to stay light over a dark screen, or dark text on it is lost
-        let (tc, body) = if solid { let c = mixc(rgb(th.pill_bg.unwrap_or(0)), rgb(th.bg.unwrap_or(0)), o); ([c.0, c.1, c.2], 1.) }
-            else if th.pal.light { ([0.955, 0.95, 0.985], if has { two(0.80, 0.88, 0.98) } else { 0.98 }) } else { ([0.035, 0.038, 0.05], body) };
         let g = Glass {
-            dens: [mix(two(0., 0.30, 0.8), two(0.14, 1., 1.), o), two(0.64, mix(0.62, 0.78, o), 0.9), if has || solid || th.pal.light { 1. } else { two(0.60, 0.88, 1.) }, 0.],
+            dens: [mix(two(0., 0.30, 0.8), two(0.14, 1., 1.), o), two(0.64, mix(0.62, 0.78, o), 0.9), if has { 1. } else { two(0.60, 0.88, 1.) }, 0.],
             win: [self.g.w as f32, self.g.h as f32, s, (self.frame % 64) as f32],
             r0: [rc.cx() * s, rc.cy() * s, rc.w / 2. * s, rc.h / 2. * s],
             r1: [rad * s, bx * s, rc.cy() * s, if bt > 0.02 { br * s } else { 0. }],
-            tint: [tc[0], tc[1], tc[2], body],
+            tint: [0.035, 0.038, 0.05, body],
             accent: [self.acc_v[0], self.acc_v[1], self.acc_v[2], acc],
-            p: [mix(0.30, 1., o), if solid { 0. } else { 1. } * mix(20., 34., o) * s, self.inp.m.0 * s, self.inp.m.1 * s],
+            p: [mix(0.30, 1., o), mix(20., 34., o) * s, self.inp.m.0 * s, self.inp.m.1 * s],
             q: [light, 10. * s, 1., if has { 1. } else { 0. }],
             mo: {
                 // bows ahead as it grows or falls, side bulges as it widens; the surface ripples with what happens
                 let vy = ((self.h.d + self.y.d * 0.6) * 0.0018).clamp(-3., 4.);
                 let vx = (self.w.d * 0.0012).clamp(-2.5, 3.);
                 let rp = self.mo.ripple * 1.2;
-                if solid { [0.; 4] } else { [vy * s, vx * s, rp * s, self.t] }
+                [vy * s, vx * s, rp * s, self.t]
             },
             mo2: {
                 // a file held near pulls the glass toward it
-                let pull = if self.dropping && !self.open && !solid { 5. } else { 0. };
+                let pull = if self.dropping && !self.open { 5. } else { 0. };
                 let dr = self.drop_r(rc, o);
                 [pull * s, self.inp.m.0 * s, self.inp.m.1 * s, dr.2 * s]
             },
@@ -1293,22 +1248,16 @@ impl App {
             ..Default::default()
         };
         if self.back_dirty { self.back_dirty = false; if has { self.g.blur(); } }
-        if self.open && self.tab == Tab::Themes { self.take_shots(); self.g.fonts_now = th.fonts; self.g.round = th.round; self.g.pal = th.pal; }
-        if th.art && o > 0.05 { self.paint_scene(); }
         self.g.begin(&g);
-        if solid || th.art { self.panel(rc, rad, o); }
         self.g.clip(rc);
         let ca = 1. - sm(0., 0.35, o);
         self.live = !self.open && ca > 0.5;
         // the inside lags the glass by a few pixels and settles a beat later: there is weight in it
         let rcc = r(rc.x, rc.y + self.mo.lag, rc.w, rc.h);
-        self.g.pal = th.pill;
         if ca > 0. { self.compact(rcc, ca); }
-        self.g.pal = th.pal;
         if o > 0.2 { self.live = self.open && o > 0.55; self.opened(rcc, sm(0.35, 0.95, o)); }
         if !(self.tr.is_some() && o > 0.05) && self.jobs.is_empty() && self.asks.is_empty() { self.shared_art(rc, o, ca); }
         self.g.unclip();
-        self.g.pal = th.pill;
         if bt > 0.3 {
             self.g.op = sm(0.4, 0.9, bt) * ca;
             let left = self.timer_now();
@@ -1375,17 +1324,16 @@ impl App {
         let mut a = if self.media_c() { 1. - hidden } else { sm(0.4, 0.9, o) };
         let s0 = rc.h - 12.;
         let small = r(rc.x + 6., rc.y + 6., s0, s0).lerp(r(rc.x + 10., rc.y + 10., 52., 52.), pk);
-        let (hr, hrad) = self.art_home(); let k = self.th().lay.k; let x0 = WW / 2. - self.w.t / 2. + (rc.cx() - WW / 2.); let home = r(x0 + hr.x * k, rc.y + hr.y * k, hr.w * k, hr.h * k);
+        let home = r(rc.x + 18. + 14., rc.y + 60. + 14., 100., 100.);
         let e = sm(0.0, 0.95, o);
-        // some pills show no cover: then it comes and goes where it is
-        let cov = self.pill_cover(); if cov.is_none() { a *= if self.tab == Tab::Home && self.search.is_empty() { sm(0.3, 0.9, o).max(pk) } else { pk }; }
-        let mut q = if cov.is_none() && pk < 0.01 { home } else { small.lerp(home, e) };
-        if self.tab != Tab::Home || !self.search.is_empty() || hr.w < 1. { q = small; a *= 1. - sm(0., 0.3, o); }
-        else if self.open { a *= self.tt.v.clamp(0., 1.) * (1. - self.cover_off); q.x += (1. - self.tt.v) * 26. * self.dir; }
+        let mut q = small.lerp(home, e);
+        if self.tab != Tab::Home || !self.search.is_empty() { q = small; a *= 1. - sm(0., 0.3, o); }
+        else if self.open { a *= self.tt.v.clamp(0., 1.); q.x += (1. - self.tt.v) * 26. * self.dir; }
         if a < 0.01 { return }
-        self.g.op = a; let rd = self.g.round; self.g.round = 1.;
-        self.art(q, mix(mix(cov.unwrap_or(0.5) * s0, 26., pk), hrad * k, e));
-        self.g.round = rd; self.g.op = 1.;
+        self.g.op = a;
+        // in the pill (and its hover view) the cover is a round disc, matching the pill's ends
+        self.art(q, mix(mix(s0 * 0.5, 26., pk), 18., e));
+        self.g.op = 1.;
     }
 
     fn compact(&mut self, rc: R, a: f32) {
@@ -1399,15 +1347,12 @@ impl App {
         } else if !self.jobs.is_empty() {
             self.g.op = base;
             self.jobpill(rc);
-        } else if pk < 0.02 && self.th().home != Home::Glass {
-            self.g.op = base; self.pill_own(rc);
         } else if self.media_c() {
             let m = self.media.clone();
-            if self.th().home != Home::Glass { if pk < 0.5 { self.g.op = base * (1. - sm(0., 0.5, pk)); self.pill_own(rc); } } else {
             self.g.op = base * (1. - sm(0., 0.5, pk));
             let x = rc.x + rc.h + 2.;
             self.g.text(&m.title, r(x, rc.y, rc.right() - x - 42., rc.h), F::Med, 13., T1, Al::L);
-            if m.playing { self.eq(rc.right() - 24., cy, 17., 5); } else { self.g.icon(PLAY, rc.right() - 23., cy, 14., T2, 1., true); } }
+            if m.playing { self.eq(rc.right() - 24., cy, 17., 5); } else { self.g.icon(PLAY, rc.right() - 23., cy, 14., T2, 1., true); }
             if pk > 0.3 {
                 self.g.op = base * sm(0.35, 1., pk);
                 let x = rc.x + 74.;
@@ -1442,9 +1387,9 @@ impl App {
                 let on = z == kd;
                 let a = r(rc.x + 10. + (w + 10.) * i as f32, rc.y + 10., w, rc.h - 20.);
                 let k = self.ease(id("dz", i), if on { 1. } else { 0. }, 18.);
-                self.g.rrect(a, 22., rgb(0x64D2FF).a(0.05 + 0.20 * k)); self.g.rline(a, 22., self.mx(white(0.10), rgb(0x64D2FF).a(0.9), k), 1.5);
-                self.g.icon(ic, a.cx(), a.y + 22., 21., self.mx(T2, T1, k), 1.8, false);
-                self.g.text(t, r(a.x, a.y + 37., a.w, 20.), F::Semi, 13.5, self.mx(T2, T1, k), Al::C);
+                self.g.rrect(a, 22., rgb(0x64D2FF).a(0.05 + 0.20 * k)); self.g.rline(a, 22., mixc(white(0.10), rgb(0x64D2FF).a(0.9), k), 1.5);
+                self.g.icon(ic, a.cx(), a.y + 22., 21., mixc(T2, T1, k), 1.8, false);
+                self.g.text(t, r(a.x, a.y + 37., a.w, 20.), F::Semi, 13.5, mixc(T2, T1, k), Al::C);
                 self.g.text(s, r(a.x, a.y + 56., a.w, 16.), F::Reg, 11., T2, Al::C);
             }
         }
@@ -1566,8 +1511,16 @@ impl App {
         self.g.xf(k, cx, top, 0., 0.);
         self.g.op = a;
         if self.tr.is_some() { self.trv(top); self.g.xf(1., 0., 0., 0., 0.); self.g.op = 1.; return }
-        self.grow = (k, cx, top, 0.); self.opened_own(top, a);
-        self.g.xf(1., 0., 0., 0., 0.); self.vw = (1., 0., 0.);
+        let x0 = WW / 2. - 380.; let y0 = top;
+        self.header(x0, y0);
+        let tt = self.tt.v.clamp(0., 1.);
+        let body = r(x0 + 18., y0 + 60., 724., self.h.t - 78.);
+        self.g.op = a * tt;
+        self.g.xf(k, cx, top, (1. - tt) * 26. * self.dir, 0.);
+        if !self.search.is_empty() { self.found(body) } else {
+            match self.tab { Tab::Home => self.home(body), Tab::Desk => self.deskt(body), Tab::Shelf => self.shelf(body), Tab::Tools => self.tools(body), Tab::Friends => self.friendst(body), Tab::Set => self.settings(body) }
+        }
+        self.g.xf(1., 0., 0., 0., 0.);
         self.g.op = 1.;
     }
     /// The translation panel: languages, the text (editable), the Russian translation, copy.
@@ -1642,6 +1595,97 @@ impl App {
         let total = by + 34. + 18. - y0;
         if let Some(t) = &mut self.tr { if (t.h - total).abs() > 0.5 { t.h = total; self.busy = true; } }
     }
+    fn header(&mut self, x0: f32, y0: f32) {
+        let tabs = [(Tab::Home, icons::HOUSE, "Главная"), (Tab::Desk, icons::LAYOUT_GRID, "Рабочий стол"), (Tab::Shelf, icons::INBOX, "Полка"), (Tab::Tools, icons::TIMER, "Инструменты"), (Tab::Friends, icons::USERS, "Друзья"), (Tab::Set, icons::SETTINGS, "Настройки")];
+        let mut x = x0 + 18.;
+        for (i, (t, ic, n)) in tabs.into_iter().enumerate() {
+            let on = self.tab == t && self.search.is_empty();
+            let s = self.ease(id("tabw", i), if on { 1. } else { 0. }, 14.);
+            let tw = self.g.width(n, F::Med, 13.) + 8.;
+            let a = r(x, y0 + 14., 36. + tw * s, 34.);
+            let h = self.hit(id("tab", i), a);
+            self.g.rrect(a, 17., white(0.15 * s + 0.08 * h.h * (1. - s)));
+            self.g.icon(ic, a.x + 18., a.cy(), 17., T1.a(mix(0.62 + 0.3 * h.h, 1., s)), 1.8, false);
+            if s > 0.3 { let o = self.g.op; self.g.op = o * sm(0.4, 1., s); self.g.clip(a); self.g.text(n, r(a.x + 33., a.y, tw + 4., a.h), F::Med, 13., T1, Al::L); self.g.unclip(); self.g.op = o; }
+            self.tab_rects[i] = a;
+            if h.click { self.go(t) }
+            x += a.w + 4.;
+        }
+        let n = self.now;
+        self.input("srch", r(x0 + 742. - 190., y0 + 14., 190., 34.), Focus::Search, "Начни печатать", Some(icons::SEARCH));
+        let t = format!("{}:{:02}", n.h, n.mi); let d = format!("{}, {} {}", WDS[n.wd as usize % 7], n.d, &MON[(n.mo.max(1) - 1) as usize % 12]);
+        let rx = x0 + 742. - 190. - 14.;
+        let w = self.g.width(&t, F::Semi, 14.5);
+        self.g.text(&t, r(rx - w - 2., y0 + 14., w + 2., 34.), F::Semi, 14.5, T1, Al::R);
+        // the date gives way when the tabs need the room
+        let dw = (rx - w - 10. - x - 6.).min(130.);
+        if dw > 60. { self.g.text(&d, r(rx - w - 10. - dw, y0 + 14., dw, 34.), F::Reg, 12.5, T2, Al::R); }
+    }
+
+    fn home(&mut self, b: R) {
+        // player
+        let p = r(b.x, b.y, 372., 190.); self.tile(p);
+        let m = self.media.clone();
+        if m.on {
+            let x = p.x + 130.; let w = p.right() - x - 16.;
+            self.g.text(&m.app, r(x, p.y + 13., w - 34., 16.), F::Med, 11., T3, Al::L);
+            self.eq(p.right() - 28., p.y + 22., 15., 5);
+            self.g.text(&m.title, r(x, p.y + 30., w, 22.), F::Semi, 15.5, T1, Al::L);
+            self.g.text(&m.artist, r(x, p.y + 51., w, 18.), F::Reg, 12.5, T2, Al::L);
+            self.controls(x + w / 2. - 8., p.y + 93., 17., 25.);
+            if m.sessions > 1 && self.rbtn("sess", 0, icons::ROTATE_CCW, p.right() - 24., p.y + 93., 13., 14., T2) { self.cmd(media::Cmd::Switch) }
+            let pos = self.seek.map(|s| s as f64 * m.dur).unwrap_or(self.pos());
+            let y = p.y + 133.;
+            self.g.text(&mmss(pos), r(p.x + 14., y - 8., 44., 16.), F::Med, 11., T2, Al::L);
+            self.g.text(&if m.dur > 1. { mmss(m.dur) } else { "эфир".into() }, r(p.right() - 60., y - 8., 46., 16.), F::Med, 11., T2, Al::R);
+            let f = if m.dur > 1. { (pos / m.dur) as f32 } else { 0. };
+            let c = Col(self.acc_v[0], self.acc_v[1], self.acc_v[2], 1.);
+            let (v, up) = self.slider("seek", r(p.x + 62., y - 2., p.w - 124., 4.), f, c);
+            if m.can_seek && m.dur > 1. {
+                if v.is_some() { self.seek = v; }
+                if up { if let Some(s) = self.seek.take() { let t = s as f64 * m.dur; self.media.pos = t; self.media.at = Some(Instant::now()); self.cmd(media::Cmd::Seek(t)); } }
+            }
+        } else {
+            self.g.icon(icons::HEADPHONES, p.cx(), p.y + 48., 32., T3, 2., false);
+            self.g.text("Сейчас тишина", r(p.x, p.y + 74., p.w, 22.), F::Semi, 14.5, T1, Al::C);
+            self.g.text("Включи музыку или видео, и плеер появится здесь", r(p.x, p.y + 96., p.w, 18.), F::Reg, 12.5, T2, Al::C);
+        }
+        self.volume(r(p.x + 14., p.y + 152., p.w - 28., 28.));
+        // weather
+        // weather and calendar turn into the chosen day
+        let dv = self.ease(id("dayv", 0), if self.day.is_some() { 1. } else { 0. }, 15.);
+        let (op, live) = (self.g.op, self.live);
+        if dv < 0.999 {
+            self.g.op = op * (1. - dv); self.live = live && dv < 0.5;
+            let w = r(b.x + 384., b.y, 164., 190.); self.tile(w); self.weather_tile(w);
+            let c = r(b.x + 560., b.y, 164., 190.); self.tile(c); self.calendar(c);
+        }
+        if dv > 0.001 { self.g.op = op * dv; self.live = live && dv >= 0.5; self.day_card(r(b.x + 384. + 14. * (1. - dv), b.y, 340., 190.)); }
+        self.g.op = op; self.live = live;
+        // dock
+        let d = r(b.x, b.y + 202., 372., 92.); self.dock(d);
+        // system
+        let s = r(b.x + 384., b.y + 202., 340., 92.); self.tile(s);
+        let st = self.stats.clone(); let cw = s.w / 4.;
+        let hue = |v: f32| if v > 0.9 { rgb(0xFF453A) } else if v > 0.75 { rgb(0xFF9F0A) } else { rgb(0x34C759) };
+        for (i, (n, v)) in [("Процессор", st.cpu), ("Память", st.ram), ("Диск", st.disk)].into_iter().enumerate() {
+            let x = s.x + cw * (i as f32 + 0.5); let vv = self.ease(id("ring", i), v, 6.);
+            self.g.ring(x, s.y + 36., 20., 4., vv, hue(v), white(0.12));
+            self.g.text(&format!("{}", (v * 100.).round() as i32), r(x - 20., s.y + 26., 40., 20.), F::Semi, 12.5, T1, Al::C);
+            self.g.text(n, r(x - cw / 2., s.y + 64., cw, 16.), F::Reg, 11., T2, Al::C);
+        }
+        let x = s.x + cw * 3.5;
+        if let Some((p, ch)) = st.bat {
+            self.g.ring(x, s.y + 36., 20., 4., p, if ch { rgb(0x34C759) } else if p < 0.2 { rgb(0xFF453A) } else { T1 }, white(0.12));
+            self.g.text(&format!("{}", (p * 100.) as i32), r(x - 20., s.y + 26., 40., 20.), F::Semi, 12.5, T1, Al::C);
+            self.g.text(if ch { "Зарядка" } else { "Батарея" }, r(x - cw / 2., s.y + 64., cw, 16.), F::Reg, 11., T2, Al::C);
+        } else {
+            for (i, (a, v)) in [("↓", st.down), ("↑", st.up)].into_iter().enumerate() {
+                self.g.text(&format!("{a} {}", speed(v)), r(x - cw / 2. - 4., s.y + 19. + 18. * i as f32, cw + 4., 16.), F::Med, 11., if i == 0 { T1 } else { T2 }, Al::C);
+            }
+            self.g.text("Сеть", r(x - cw / 2., s.y + 64., cw, 16.), F::Reg, 11., T2, Al::C);
+        }
+    }
     fn volume(&mut self, a: R) {
         let v = self.vol_drag.unwrap_or(self.audio.vol);
         let ic = if self.audio.mute || v < 0.005 { icons::VOLUME_X } else if v < 0.5 { icons::VOLUME_1 } else { icons::VOLUME_2 };
@@ -1651,6 +1695,37 @@ impl App {
         if up { self.vol_drag = None; }
         if self.live && self.inp.wheel != 0. && r(a.x, a.y - 6., a.w, a.h + 12.).has(self.inp.m) { let n = (v + self.inp.wheel * 0.02).clamp(0., 1.); self.audio.vol = n; self.aud(audio::Cmd::Vol(n)); self.busy = true; }
         self.g.text(&format!("{}", (v * 100.).round() as i32), r(a.right() - 36., a.y, 36., a.h), F::Semi, 12.5, T1, Al::R);
+    }
+    fn weather_tile(&mut self, w: R) {
+        let wt = self.weather.clone();
+        if !wt.ok {
+            let h = self.hit(id("wset", 0), w);
+            self.g.rrect(w, 22., white(0.05 * h.h));
+            self.g.icon(icons::CLOUD_SUN, w.cx(), w.y + 58., 38., rgb(0xFFD257), 2., false);
+            // "Нет связи: причина" — the reason goes on the second line in place of the city
+            let (a, b) = if self.cfg.city.is_empty() { ("Укажи город", "и здесь будет погода") } else { wt.err.split_once(": ").unwrap_or((wt.err.as_str(), self.cfg.city.as_str())) };
+            let (a, b) = (if a.is_empty() { "Загружаю…" } else { a }.to_string(), b.to_string());
+            self.g.text(&a, r(w.x + 6., w.y + 92., w.w - 12., 22.), F::Semi, 14., T1, Al::C);
+            self.g.text(&b, r(w.x + 6., w.y + 113., w.w - 12., 18.), F::Reg, 12., T2, Al::C);
+            if h.click { self.go(Tab::Set); self.focus = Focus::City; }
+            return;
+        }
+        let (ic, c, d) = wicon(wt.code, wt.day);
+        self.g.text(&wt.city, r(w.x + 15., w.y + 12., w.w - 30., 18.), F::Med, 12.5, T2, Al::L);
+        self.g.text(&deg(wt.temp), r(w.x + 14., w.y + 30., 100., 42.), F::Disp, 36., T1, Al::L);
+        self.g.icon(ic, w.right() - 34., w.y + 50., 32., c, 2., false);
+        self.g.text(d, r(w.x + 15., w.y + 74., w.w - 24., 16.), F::Med, 11.5, T1, Al::L);
+        self.g.text(&format!("ощущается {}", deg(wt.feels)), r(w.x + 15., w.y + 90., w.w - 24., 16.), F::Reg, 11.5, T2, Al::L);
+        self.g.rect(r(w.x + 15., w.y + 115., w.w - 30., 1.), white(0.09));
+        for (i, (dt, code, hi, lo)) in wt.days.iter().skip(1).take(3).enumerate() {
+            let x = w.x + 10. + i as f32 * 48.;
+            let p: Vec<i32> = dt.split('-').filter_map(|x| x.parse().ok()).collect();
+            let wd = if p.len() == 3 { WDS[weekday(p[0], p[1].clamp(1, 12) as u32, p[2] as u32) as usize] } else { "" };
+            let (ic, c, _) = wicon(*code, true);
+            self.g.text(wd, r(x, w.y + 121., 48., 14.), F::Med, 11., T2, Al::C);
+            self.g.icon(ic, x + 24., w.y + 147., 18., c, 1.8, false);
+            self.g.text(&format!("{} {}", deg(*hi), deg(*lo)), r(x - 2., w.y + 163., 52., 14.), F::Med, 10.5, T1, Al::C);
+        }
     }
     fn calendar(&mut self, c: R) {
         let n = self.now; if n.mo == 0 { return }
@@ -1665,19 +1740,17 @@ impl App {
         if self.rbtn("cal", 1, icons::CHEVRON_RIGHT, c.right() - 18., c.y + 21., 10., 13., T2) { self.cal_off += 1; self.busy = true; }
         let cw = (c.w - 22.) / 7.; let x0 = c.x + 11.;
         for i in 0..7 { self.g.text(WDS[i], r(x0 + cw * i as f32, c.y + 34., cw, 16.), F::Med, 9.5, T3, Al::C); }
-        let off = weekday(y, m, 1); let rh = ((c.h - 64.) / 6.).clamp(21., 28.);
+        let off = weekday(y, m, 1);
         for d in 1..=days_in(y, m) {
-            let k = d - 1 + off; let (cx, cy) = (x0 + cw * ((k % 7) as f32 + 0.5), c.y + 62. + rh * (k / 7) as f32);
+            let k = d - 1 + off; let (cx, cy) = (x0 + cw * ((k % 7) as f32 + 0.5), c.y + 62. + 21. * (k / 7) as f32);
             let today = (y, m, d) == (n.y, n.mo, n.d);
             let has = self.has_notes(&dkey(y, m, d));
             let h = self.hit(id("cd", (y * 400 + m as i32 * 32 + d as i32) as usize), r(cx - cw / 2., cy - 10.5, cw, 21.));
             let r0 = 10. * (1. - 0.08 * h.p);
-            let mono = self.g.pal.warm == self.g.pal.ink;
-            if has && mono && !today { self.g.ring(cx, cy, r0 - 0.8, 1.4, 0., T1, T1); self.g.circle(cx, cy, r0, white(0.15 * h.h)); }
-            else if has { self.g.circle(cx, cy, r0, ORANGE); if today { self.g.ring(cx, cy, r0 + 1.6, 1.6, 0., T1, T1); } }
+            if has { self.g.circle(cx, cy, r0, ORANGE); if today { self.g.ring(cx, cy, r0 + 1.6, 1.6, 0., T1, T1); } }
             else if today { self.g.circle(cx, cy, r0, T1); }
             else { self.g.circle(cx, cy, r0, white(0.15 * h.h)); }
-            let col = if has && mono && !today { T1 } else if has && !mono { rgb(0x16120A) } else if today { rgb(0x15161A) } else if k % 7 >= 5 { T2 } else { T1 };
+            let col = if today || has { rgb(0x16120A) } else if k % 7 >= 5 { T2 } else { T1 };
             self.g.text(&d.to_string(), r(cx - 12., cy - 8., 24., 16.), if today || has { F::Semi } else { F::Reg }, 11., col, Al::C);
             if h.click { self.open_day((y, m, d)); }
         }
@@ -1702,7 +1775,7 @@ impl App {
     }
     fn day_card(&mut self, a: R) {
         let Some(day) = self.day else { return };
-        self.tile(a, 0, "день");
+        self.tile(a);
         let k = dkey(day.0, day.1, day.2);
         self.g.icon(icons::CALENDAR_DAYS, a.x + 23., a.y + 22., 16., ORANGE, 1.8, false);
         let t = self.day_title(day);
@@ -1784,7 +1857,6 @@ impl App {
         for i in &all { match cats.iter_mut().find(|c| c.0 == i.cat) { Some(c) => c.1 += 1, None => cats.push((i.cat, 1)) } }
         cats.sort_by_key(|c| c.0);
         // groups
-        let more = 6.;
         let sw = 164.; let rows = cats.len() + 1; let rh = ((b.h - 40.) / rows as f32).min(32.);
         for i in 0..rows {
             let (c, n, ic, cnt) = if i == 0 { (None, "Всё", icons::LAYOUT_GRID, self.desk.len()) } else { let (c, k) = cats[i - 1]; let (n, ic) = cat_info(c); (Some(c), n, ic, k) };
@@ -1803,8 +1875,8 @@ impl App {
         self.g.text(if self.icons_on { "Убрать значки" } else { "Вернуть значки" }, r(a.x + 35., a.y, 124., a.h), F::Med, 12., T1, Al::L);
         if h.click { self.icons_on = !self.icons_on; self.acts.push(Act::Icons); }
         // items
-        let v = r(b.x + sw + 14., b.y - 2., b.w - sw - 22., b.h + more);
-        let cols = (v.w / 92.).floor().max(4.) as usize; let cw = v.w / cols as f32; let ch = 94.;
+        let v = r(b.x + sw + 14., b.y - 2., b.w - sw - 22., b.h + 20.);
+        let cols = 6; let cw = v.w / cols as f32; let ch = 94.;
         let groups: Vec<(Cat, Vec<&Item>)> = cats.iter().filter(|c| self.cat.map(|x| x == c.0).unwrap_or(c.1 > 0)).map(|c| (c.0, all.iter().filter(|i| i.cat == c.0).collect())).collect();
         let total: f32 = groups.iter().map(|g| 30. + (g.1.len() as f32 / cols as f32).ceil() * ch).sum::<f32>() + 10.;
         self.do_scroll(v, total);
@@ -1829,7 +1901,7 @@ impl App {
         self.clip = None; self.g.unclip(); self.g.op = op;
     }
     fn found(&mut self, b: R) {
-        let v = r(b.x, b.y - 2., b.w - 8., b.h + 6.); let cols = 8; let cw = v.w / cols as f32; let ch = 94.;
+        let v = r(b.x, b.y - 2., b.w - 8., b.h + 20.); let cols = 8; let cw = v.w / cols as f32; let ch = 94.;
         let items = self.results.clone();
         if items.is_empty() {
             self.g.icon(icons::SEARCH, b.cx(), b.cy() - 34., 34., T3, 2., false);
@@ -1866,7 +1938,7 @@ impl App {
         let (g, cw, ch) = self.grid; let n = v.len();
         let mut at = 0;
         if self.open && self.tab == Tab::Shelf && g.w > 0. && g.has(self.inp.m) {
-            let (c, l) = (((self.inp.m.0 - g.x) / cw) as usize, ((self.inp.m.1 - g.y + self.scroll.0 * ch / 94.) / ch) as usize);
+            let (c, l) = (((self.inp.m.0 - g.x) / cw) as usize, ((self.inp.m.1 - g.y + self.scroll.0) / ch) as usize);
             at = (l * 8 + c.min(7)).min(self.cfg.shelf.len());
         }
         for p in v.into_iter().rev() {
@@ -1885,8 +1957,8 @@ impl App {
         let kt = if self.keep { "Закреплён на экране" } else { "Не закрывать" };
         let kw = self.g.width(kt, F::Med, 12.) + 44.; let a = r(b.right() - kw, b.y, kw, 30.); let h = self.hit(id("keep", 0), a);
         let k = self.ease(id("keep", 1), if self.keep { 1. } else { 0. }, 16.);
-        self.g.rrect(a, 15., self.mx(white(0.10 + 0.07 * h.h), white(0.92), k));
-        let c = self.mx(T1, rgb(0x15161A), k);
+        self.g.rrect(a, 15., mixc(white(0.10 + 0.07 * h.h), white(0.92), k));
+        let c = mixc(T1, rgb(0x15161A), k);
         self.g.icon(if self.keep { icons::PIN_OFF } else { icons::PIN }, a.x + 18., a.cy(), 14., c, 1.8, false); self.g.text(kt, r(a.x + 31., a.y, kw - 36., a.h), F::Med, 12., c, Al::L);
         if h.click { self.keep = !self.keep; self.busy = true; }
         let mut x = a.x;
@@ -1895,13 +1967,13 @@ impl App {
             self.g.rrect(a, 15., white(0.10 + 0.07 * h.h)); self.g.icon(ic, a.x + 18., a.cy(), 15., T1, 1.8, false); self.g.text(t, r(a.x + 31., a.y, aw - 36., a.h), F::Med, 12., T1, Al::L);
             if h.click { self.acts.push(Act::PickShelf(i == 0)); }
         }
-        let v = r(b.x, b.y + 38., b.w - 8., b.h - 38.);
+        let v = r(b.x, b.y + 38., b.w - 8., self.h.t - 60. - 38.);
         let dz = self.ease(id("pdz", 0), if self.dropping { 1. } else { 0. }, 16.);
         if dz > 0.01 { let a = r(b.x, b.y + 38., b.w, b.h - 38.); self.g.rrect(a, 22., rgb(0x64D2FF).a(0.12 * dz)); self.g.rline(a, 22., rgb(0x64D2FF).a(0.9 * dz), 1.5); }
-        self.grid = (self.out(v), v.w / 8. * self.vw.0, 94. * self.vw.0);
+        self.grid = (v, v.w / 8., 94.);
         if n == 0 {
             let y = v.y + 18.;
-            self.g.icon(icons::INBOX, b.cx(), y + 34., 40., self.mx(T3, rgb(0x64D2FF), dz), 2.2, false);
+            self.g.icon(icons::INBOX, b.cx(), y + 34., 40., mixc(T3, rgb(0x64D2FF), dz), 2.2, false);
             self.g.text(if self.dropping { "Отпускай, положу на полку" } else { "Тут будут быстрые ссылки на папки и файлы" }, r(b.x, y + 66., b.w, 24.), F::Semi, 14.5, T1, Al::C);
             self.g.text("Возьми папку или файл мышкой и поднеси к верхнему краю экрана, остров выедет сам", r(b.x, y + 92., b.w, 18.), F::Reg, 12.5, T2, Al::C);
             self.g.text("Сами они останутся на своём месте, а ссылка — на полке, пока не уберёшь", r(b.x, y + 112., b.w, 18.), F::Reg, 12.5, T2, Al::C);
@@ -1932,7 +2004,7 @@ impl App {
             self.cell("shelf", 0, &it, a, 44., 2, false);
             let over = self.live && self.inp.inside && a.has(self.inp.m) && v.has(self.inp.m);
             let hh = self.ease(id(&p, 7), if over { 1. } else { 0. }, 16.);
-            if hh > 0.02 && self.shelf_drag.is_none() { self.g.circle(x.cx(), x.cy(), 9., self.mx(rgb(0x2A2C33), rgb(0xFF453A), if self.no_click && over { 1. } else { 0. }).a(0.92 * hh)); self.g.icon(icons::X, x.cx(), x.cy(), 10.5, T1.a(hh), 1.8, false); }
+            if hh > 0.02 && self.shelf_drag.is_none() { self.g.circle(x.cx(), x.cy(), 9., mixc(rgb(0x2A2C33), rgb(0xFF453A), if self.no_click && over { 1. } else { 0. }).a(0.92 * hh)); self.g.icon(icons::X, x.cx(), x.cy(), 10.5, T1.a(hh), 1.8, false); }
             if self.no_click && over && self.inp.release && x.has(self.inp.press_at) && !self.dragged { del = Some(p.clone()); }
             self.no_click = false;
         }
@@ -1942,10 +2014,10 @@ impl App {
     pub fn in_dock(&self, p: &str) -> bool { self.cfg.dock.as_ref().map(|d| d.iter().any(|x| x.1.eq_ignore_ascii_case(p))).unwrap_or(false) }
     /// Adds shortcuts to the home panel, at the drop point when it is over the panel.
     pub fn dock_add(&mut self, v: Vec<(String, String)>) {
-        let d = self.dock_rect;
+        let d = self.dock_rect; let cw = (d.w - 16.) / 6.;
         let list = self.cfg.dock.get_or_insert_with(Vec::new);
         let mut at = list.len();
-        if self.open && self.tab == Tab::Home && d.w > 0. && d.has(self.inp.m) { at = self.dock_at.min(at); }
+        if self.open && self.tab == Tab::Home && d.w > 0. && d.has(self.inp.m) { at = (((self.inp.m.0 - d.x - 8. + self.dock_off) / cw).max(0.) as usize).min(at); }
         for (name, p) in v.into_iter().rev() {
             let name = match list.iter().position(|x| x.1.eq_ignore_ascii_case(&p)) { Some(i) => { let o = list.remove(i); if i < at { at -= 1; } o.0 } None => name };
             at = at.min(list.len());
@@ -1954,9 +2026,67 @@ impl App {
         self.acts.push(Act::Save); self.busy = true;
     }
     pub fn undock(&mut self, p: &str) { if let Some(d) = self.cfg.dock.as_mut() { d.retain(|x| x.1 != p); } self.acts.push(Act::Save); self.busy = true; }
+    fn dock(&mut self, d: R) {
+        self.tile(d);
+        self.dock_rect = d;
+        let dz = self.ease(id("ddz", 0), if self.dropping && self.open && self.tab == Tab::Home { 1. } else { 0. }, 16.);
+        if dz > 0.01 { self.g.rrect(d, 22., rgb(0x64D2FF).a(0.14 * dz)); self.g.rline(d, 22., rgb(0x64D2FF).a(0.9 * dz), 1.5); }
+        let n = self.cfg.dock.as_ref().map(|x| x.len()).unwrap_or(0);
+        let cw = (d.w - 16.) / 6.;
+        let maxo = ((n as f32 + 1. - 6.) * cw).max(0.);
+        if self.live && self.inp.wheel != 0. && d.has(self.inp.m) { self.dock_off = (self.dock_off - self.inp.wheel.signum() * cw).clamp(0., maxo); self.busy = true; }
+        self.dock_off = self.dock_off.clamp(0., maxo);
+        let off = self.ease(id("doff", 0), self.dock_off, 14.);
+        // dragging inside the panel changes the order
+        if self.dock_drag.is_some() && !self.inp.down { self.dock_drag = None; self.acts.push(Act::Save); self.busy = true; }
+        if let Some(p) = self.dock_drag.clone() {
+            let to = (((self.inp.m.0 - d.x - 8. + off) / cw).max(0.) as usize).min(n.saturating_sub(1));
+            if let Some(v) = self.cfg.dock.as_mut() { if let Some(i) = v.iter().position(|x| x.1 == p) { if i != to { let e = v.remove(i); v.insert(to, e); self.busy = true; } } }
+        }
+        let inner = r(d.x + 4., d.y, d.w - 8., d.h);
+        self.g.clip(inner); let pc = self.clip; self.clip = Some(inner);
+        let mut del = None;
+        for (i, (name, p)) in self.cfg.dock.clone().unwrap_or_default().into_iter().enumerate() {
+            let mine = self.dock_drag.as_ref() == Some(&p);
+            let px = self.ease(id(&p, 21), cw * i as f32, 16.);
+            let mut a = r(d.x + 8. + px - off, d.y + 6., cw, 80.);
+            if mine { a.x = (self.inp.m.0 - cw / 2.).clamp(d.x + 4., d.right() - cw - 4.); }
+            if a.right() < d.x || a.x > d.right() { continue }
+            let it = desk::pin_item(&name, &p);
+            let x = r(a.cx() + 12., a.y + 1., 18., 18.);
+            self.no_click = self.live && x.has(self.inp.m);
+            let op = self.g.op; if mine { self.g.op = op * 0.85; }
+            self.cell("dock", 0, &it, a, 40., 1, false);
+            self.g.op = op;
+            let over = self.live && self.inp.inside && a.has(self.inp.m) && inner.has(self.inp.m);
+            let hh = self.ease(id(&p, 22), if over && self.dock_drag.is_none() { 1. } else { 0. }, 16.);
+            if hh > 0.02 { self.g.circle(x.cx(), x.cy(), 8.5, mixc(rgb(0x2A2C33), rgb(0xFF453A), if self.no_click && over { 1. } else { 0. }).a(0.92 * hh)); self.g.icon(icons::X, x.cx(), x.cy(), 10., T1.a(hh), 1.8, false); }
+            if self.no_click && over && self.inp.release && x.has(self.inp.press_at) && !self.dragged { del = Some(p.clone()); }
+            self.no_click = false;
+        }
+        // the "+" slot always sits after the last one
+        let a = r(d.x + 8. + cw * n as f32 - off, d.y + 6., cw, 80.);
+        if a.x < d.right() {
+            let h = self.hit(id("dplus", 0), a);
+            let k = r(a.cx() - 20., a.y + 8., 40., 40.);
+            self.g.rrect(k, 12., white(0.05 + 0.09 * h.h)); self.g.rline(k, 12., white(0.18 + 0.12 * h.h), 1.2);
+            self.g.icon(icons::PLUS, k.cx(), k.cy(), 18. * (1. - 0.1 * h.p), T2.a(1. + 0.6 * h.h), 2., false);
+            self.g.text("Добавить", r(a.x + 3., a.y + 53., a.w - 6., 15.), F::Reg, 11., T2, Al::C);
+            if h.click { self.acts.push(Act::PickDock); }
+            if n < 3 { let t = r(a.right() + 10., d.y + 24., d.right() - a.right() - 26., 44.); self.g.text2("Перетащи сюда любой ярлык, программу или папку. Убрать: крестик, порядок: просто тащи", t, F::Reg, 11.5, T3, Al::L, true); }
+        }
+        self.clip = pc; self.g.unclip();
+        if maxo > 0. {
+            // tiny page dots
+            let pages = (maxo / cw).round() as i32 + 1; let cur = (off / cw).round() as i32;
+            for i in 0..pages { let x = d.cx() + (i as f32 - (pages - 1) as f32 / 2.) * 9.; self.g.circle(x, d.bottom() - 6., 2.2, white(if i == cur { 0.7 } else { 0.22 })); }
+        }
+        if let Some(p) = del { self.undock(&p); }
+    }
+
     fn tools(&mut self, b: R) {
         // timer
-        let t = r(b.x, b.y, 220., 214.); self.tile(t, 2, "таймер");
+        let t = r(b.x, b.y, 220., 214.); self.tile(t);
         let run = self.timer_end.is_some(); let left = self.timer_now();
         let c = (t.cx(), t.y + 79.);
         let paused = !run && (left - self.timer_total).abs() > 0.5;
@@ -1996,7 +2126,7 @@ impl App {
             // knobs to grab
             for (rad, v, k, col) in [(ro, mv, ho, ORANGE), (ri, sv, hi, rgb(0xFFD60A))] {
                 let a = v * std::f32::consts::TAU; let (x, y) = (c.0 + rad * a.sin(), c.1 - rad * a.cos());
-                self.g.circle(x, y + 1., 7.5 + 1.5 * k, rgb(0x000000).a(0.25)); self.g.circle(x, y, 7. + 1.5 * k, pure(1.)); self.g.circle(x, y, 3., col);
+                self.g.circle(x, y + 1., 7.5 + 1.5 * k, rgb(0x000000).a(0.25)); self.g.circle(x, y, 7. + 1.5 * k, white(1.)); self.g.circle(x, y, 3., col);
             }
         }
         let txt = mmss(if run || paused { left.ceil() as f64 } else { total as f64 });
@@ -2017,7 +2147,7 @@ impl App {
         if h.click { if run { self.timer_left = left; self.timer_end = None; } else { self.timer_end = Some(Instant::now() + Duration::from_secs_f32(left)); } self.busy = true; }
         if run || paused { let a = r(t.x + 144., t.y + 176., 62., 28.); let h = self.hit(id("tst", 0), a); self.g.rrect(a, 14., white(0.12 + 0.08 * h.h)); self.g.text("Сброс", a, F::Med, 12.5, T1, Al::C); if h.click { self.timer_end = None; self.timer_left = self.timer_total; self.busy = true; } }
         // tasks
-        let k = r(b.x + 232., b.y, 246., 214.); self.tile(k, 4, "задачи");
+        let k = r(b.x + 232., b.y, 246., 214.); self.tile(k);
         self.input("task", r(k.x + 10., k.y + 10., k.w - 20., 32.), Focus::Task, "Новая задача", Some(icons::PLUS));
         if self.cfg.tasks.is_empty() { self.g.icon(icons::LIST_CHECKS, k.cx(), k.y + 106., 28., T3, 2., false); self.g.text("Запиши дело и нажми Enter", r(k.x, k.y + 128., k.w, 18.), F::Reg, 12.5, T2, Al::C); }
         let mut del = None; let mut tog = None;
@@ -2025,7 +2155,7 @@ impl App {
             let a = r(k.x + 8., k.y + 48. + 27. * i as f32, k.w - 16., 26.); let h = self.hit(id("tk", i), a);
             self.g.rrect(a, 10., white(0.07 * h.h));
             let t = self.ease(id("tkd", i), if d { 1. } else { 0. }, 18.);
-            self.g.ring(a.x + 15., a.cy(), 7.5, 1.6, 0., T1, white(0.4)); if t > 0.02 { self.g.circle(a.x + 15., a.cy(), 8.3 * t, rgb(0x34C759)); if t > 0.5 { self.g.icon(icons::CHECK, a.x + 15., a.cy(), 11., self.on_ok(), 1.8, false); } }
+            self.g.ring(a.x + 15., a.cy(), 7.5, 1.6, 0., T1, white(0.4)); if t > 0.02 { self.g.circle(a.x + 15., a.cy(), 8.3 * t, rgb(0x34C759)); if t > 0.5 { self.g.icon(icons::CHECK, a.x + 15., a.cy(), 11., white(1.), 1.8, false); } }
             self.g.text(&s, r(a.x + 31., a.y, a.w - 60., a.h), F::Reg, 12.5, T1.a(1. - 0.55 * t), Al::L);
             let x = r(a.right() - 26., a.y, 26., 26.); let on_x = h.over && x.has(self.inp.m);
             if h.h > 0.05 { self.g.icon(icons::X, x.cx(), x.cy(), 13., T1.a(h.h * if on_x { 1. } else { 0.45 }), 1.8, false); }
@@ -2034,7 +2164,7 @@ impl App {
         if let Some(i) = tog { self.cfg.tasks[i].1 ^= true; self.acts.push(Act::Save); self.busy = true; }
         if let Some(i) = del { self.cfg.tasks.remove(i); self.acts.push(Act::Save); self.busy = true; }
         // clipboard: the last three
-        let c = r(b.x + 232., b.y + 226., 246., 120.); self.tile(c, 0, "буфер");
+        let c = r(b.x + 232., b.y + 226., 246., 120.); self.tile(c);
         self.g.text("Буфер обмена", r(c.x + 15., c.y + 6., 150., 24.), F::Semi, 13., T1, Al::L);
         if !self.clips.is_empty() { if self.rbtn("clr", 0, icons::TRASH_2, c.right() - 22., c.y + 18., 12., 13., T2) { self.clips.clear(); } }
         if self.clips.is_empty() { self.g.text("Скопированный текст будет тут", r(c.x, c.y + 54., c.w, 18.), F::Reg, 12., T2, Al::C); }
@@ -2051,7 +2181,7 @@ impl App {
     }
     /// Disk cleaning: what was found on the system drive, and one button.
     fn cleaner(&mut self, q: R) {
-        self.tile(q, 3, "диск");
+        self.tile(q);
         let stale = self.junk_at.map(|t| t.elapsed().as_secs() > 60).unwrap_or(true);
         if self.junk_busy == 0 && stale { self.junk_busy = 1; self.junk_at = Some(Instant::now()); self.acts.push(Act::Junk(None)); }
         self.g.icon(icons::TRASH_2, q.x + 24., q.y + 20., 15., rgb(0x64D2FF), 1.8, false);
@@ -2083,7 +2213,7 @@ impl App {
     }
     /// The calculator: a line that can be typed into, the answer under it, and the keys.
     fn calc(&mut self, q: R) {
-        self.tile(q, 0, "калькулятор");
+        self.tile(q);
         let f = r(q.x + 12., q.y + 12., q.w - 24., 32.);
         self.input("calc", f, Focus::Calc, "12 × 3 + 15%", None);
         let shown = crate::calc::eval(&self.calc_in).map(crate::calc::show);
@@ -2104,7 +2234,7 @@ impl App {
             let bg = if eq { blue.a(0.85 + 0.15 * hh.h) } else if op { blue.a(0.20 + 0.12 * hh.h) } else if fun { white(0.13 + 0.08 * hh.h) } else { white(0.07 + 0.08 * hh.h) };
             let a2 = a.inset(1.5 * hh.p);
             self.g.rrect(a2, 12., bg);
-            let col = if eq { rgb(0x0A0F14) } else if op { blue } else if i == 0 && !self.g.pal.mono { rgb(0xFF9F0A) } else { T1 };
+            let col = if eq { rgb(0x0A0F14) } else if op { blue } else if i == 0 { rgb(0xFF9F0A) } else { T1 };
             if *k == "⌫" { self.g.icon(icons::ARROW_LEFT, a2.cx(), a2.cy(), 18., col, 2., false); } else { self.g.text(k, a2, if op || eq { F::Semi } else { F::Med }, if op || eq { 19. } else { 16. }, col, Al::C); }
             if hh.click { self.calc_key(k); }
         }
@@ -2147,13 +2277,13 @@ impl App {
     fn set_secs(&mut self, s: i32) { let s = s.clamp(0, 180 * 60) as u32; self.cfg.timer_s = s; self.timer_total = s as f32; self.timer_left = self.timer_total; self.busy = true; }
 
     fn settings(&mut self, b: R) {
-        let l = r(b.x, b.y, 372., 341.); self.tile(l, 0, "поведение"); let glassy = self.th().glassy();
+        let l = r(b.x, b.y, 372., 341.); self.tile(l);
         let rows: [(&'static str, &str, &str, bool); 8] = [
             ("s0", "Запускать вместе с Windows", "Остров появится сразу после входа", self.autostart),
             ("s1", "Прятать под край экрана", "Сам остров спрятан, пока не нужен", self.cfg.autohide),
             ("s5", "Выезжать от мыши", if self.cfg.mouse { "Когда мышь задержится у верхнего края" } else { "Выключено: открывается только по Alt + Q" }, self.cfg.mouse),
             ("s2", "Показывать раскладку", "Подсказка RU / EN / FR при переключении", self.cfg.lang),
-            ("s3", "Виден на скриншотах и записи", if glassy { "Но стекло станет без размытия" } else { "Остров попадёт на снимки и видео" }, self.cfg.visible),
+            ("s3", "Виден на скриншотах и записи", "Но стекло станет без размытия", self.cfg.visible),
             ("s4", "Значки на рабочем столе", "Сами файлы остаются на своих местах", self.icons_on),
             ("s6", "Контейнер встряхиванием", "Зажми файлы и потряси мышью вбок", self.cfg.shake),
             ("s7", "Звуки", "Тихие звуки: открытие, готово, друзья", self.cfg.sounds)];
@@ -2168,27 +2298,19 @@ impl App {
                 self.acts.push(Act::Save); self.busy = true;
             }
         }
-        let c = r(b.x + 384., b.y, 340., 88.); self.tile(c, 1, "погода");
+        let c = r(b.x + 384., b.y, 340., 88.); self.tile(c);
         self.g.text("Город для погоды", r(c.x + 16., c.y + 10., 200., 20.), F::Med, 13.5, T1, Al::L);
         self.input("city", r(c.x + 14., c.y + 40., c.w - 14. - 108., 34.), Focus::City, "Например, Лион", Some(icons::MAP_PIN));
         let a = r(c.right() - 100., c.y + 40., 86., 34.); let h = self.hit(id("cok", 0), a);
         self.g.rrect(a, 17., T1.a(0.88 + 0.12 * h.h)); self.g.text("Готово", a, F::Semi, 13., rgb(0x15161A), Al::C); if h.click { self.set_city(); }
         if !self.cfg.city.is_empty() { let s = if self.weather.ok { format!("{}, {}", self.weather.city, deg(self.weather.temp)) } else { self.weather.err.split(": ").next().unwrap_or("").to_string() }; self.g.text(&s, r(c.right() - 176., c.y + 10., 160., 20.), F::Reg, 12., T2, Al::R); }
-        let g = r(b.x + 384., b.y + 100., 340., 76.); self.tile(g, 4, "вид");
-        if glassy {
+        let g = r(b.x + 384., b.y + 100., 340., 76.); self.tile(g);
         self.g.text("Плотность стекла", r(g.x + 16., g.y + 10., 200., 20.), F::Med, 13.5, T1, Al::L);
         self.g.icon(icons::DROPLET, g.x + 25., g.y + 50., 15., T2, 1.8, false);
         let (v, up) = self.slider("tint", r(g.x + 46., g.y + 47., g.w - 66., 6.), self.cfg.tint, T1);
         self.g.text(&format!("{} %", (self.cfg.tint * 100.).round() as i32), r(g.right() - 76., g.y + 10., 60., 20.), F::Semi, 12.5, T2, Al::R);
         if let Some(v) = v { self.cfg.tint = v; } if up { self.acts.push(Act::Save); }
-        } else {
-            self.g.text("Тема", r(g.x + 16., g.y + 17., 200., 20.), F::Med, 13.5, T1, Al::L);
-            self.g.text(self.th().name, r(g.x + 16., g.y + 37., 200., 18.), F::Reg, 12., T2, Al::L);
-            let a = r(g.right() - 104., g.cy() - 16., 90., 32.); let h = self.hit(id("thgo", 0), a);
-            self.g.rrect(a, 16., white(0.12 + 0.08 * h.h)); self.g.text("Сменить", a, F::Med, 12.5, T1, Al::C);
-            if h.click { self.go(Tab::Themes); }
-        }
-        let k = r(b.x + 384., b.y + 188., 340., 153.); self.tile(k, 0, "клавиши");
+        let k = r(b.x + 384., b.y + 188., 340., 153.); self.tile(k);
         // Capsule's keys: a click on one, then the new keys (Esc — keep, Backspace — turn off)
         let blue = rgb(0x64D2FF);
         self.g.text("Горячие клавиши", r(k.x + 18., k.y + 14., 220., 22.), F::Semi, 14., T1, Al::L);
@@ -2206,7 +2328,7 @@ impl App {
             if h.click { let a = if on { None } else { Some(i) }; self.catching = a; self.acts.push(Act::CatchKey(a)); }
         }
         // updates
-        let u = r(b.x, b.y + 353., 372., 54.); self.tile(u, 3, "");
+        let u = r(b.x, b.y + 353., 372., 54.); self.tile(u);
         let blue = rgb(0x64D2FF);
         self.g.icon(icons::ARROW_DOWN, u.x + 26., u.cy(), 17., if self.upd_st == 3 { blue } else { T2 }, 1.9, false);
         let ver = env!("CARGO_PKG_VERSION");
@@ -2234,7 +2356,7 @@ impl App {
             }
         }
         // about: one row, level with the update tile
-        let o = r(b.x + 384., b.y + 353., 340., 54.); self.tile(o, 0, "");
+        let o = r(b.x + 384., b.y + 353., 340., 54.); self.tile(o);
         self.g.text("Открытый проект", r(o.x + 16., o.y + 8., 150., 20.), F::Med, 13.5, T1, Al::L);
         self.g.text("код и версии на GitHub", r(o.x + 16., o.y + 27., 150., 18.), F::Reg, 11.5, T2, Al::L);
         for (i, (n, t)) in [("repo", "GitHub"), ("tips", "Подсказки")].into_iter().enumerate() {
@@ -2248,8 +2370,6 @@ impl App {
     pub fn demo_settle(&mut self) { for _ in 0..400 { let d = 0.03; for s in [&mut self.w, &mut self.h, &mut self.y, &mut self.ot, &mut self.tt, &mut self.pk, &mut self.bub, &mut self.tst, &mut self.drop_t] { s.step(d, 0.001); } } }
     pub fn demo_media(&mut self, peek: bool) { self.peek = peek; self.inp.inside = peek; self.peak = 0.6; for i in 0..5 { self.bars[i] = [0.5, 0.95, 0.65, 0.8, 0.35][i]; } }
     pub fn demo_timer(&mut self, left: f32) { self.timer_total = 1500.; self.timer_end = Some(Instant::now() + Duration::from_secs_f32(left)); }
-    pub fn day_open(&self) -> bool { self.day.is_some() }
-    pub fn day_close(&mut self) { self.close_day(); }
     pub fn demo_day(&mut self, d: (i32, u32, u32)) { self.open_day(d); }
     pub fn demo_secs(&mut self, s: i32) { self.timer_end = None; self.set_secs(s); }
     pub fn demo_search(&mut self, s: &str) { self.search = s.into(); self.refilter(); }
@@ -2263,5 +2383,5 @@ fn keys(s: &str) -> String {
 impl App {
     pub fn show_shelf(&mut self) { self.go(Tab::Shelf); self.busy = true; }
     /// Swap in a fresh graphics device after a driver reset or monitor change.
-    pub fn renew(&mut self, g: Gfx) { self.g = g; self.icons.clear(); self.art = self.art_px.as_ref().and_then(|a| self.g.bitmap(a.0, a.1, &a.2)); self.scene = None; self.thumbs.clear(); self.back_dirty = true; self.busy = true; }
+    pub fn renew(&mut self, g: Gfx) { self.g = g; self.icons.clear(); self.art = self.art_px.as_ref().and_then(|a| self.g.bitmap(a.0, a.1, &a.2)); self.back_dirty = true; self.busy = true; }
 }

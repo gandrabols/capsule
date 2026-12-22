@@ -238,15 +238,3 @@ tokio (MIT) — https://tokio.rs
 
 hyper, rustls, tokio-rustls, rcgen, socket2, netdev (MIT / Apache-2.0) — https://hyper.rs, https://github.com/rustls/rustls, https://github.com/rustls/rcgen
 LocalSend protocol (MIT, protocol description) — https://github.com/localsend/protocol
-
-=== Шрифты тем (SIL Open Font License 1.1, текст лицензии выше, у шрифта Inter) ===
-
-В программу вошли части шрифтов Inter Tight, JetBrains Mono, Onest, Golos Text, Jost
-и Handjet; они обрезаны до нужных знаков, местами дополнены знаками друг друга и переименованы.
-
-Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)
-Copyright 2019 The Golos Text Project Authors (https://github.com/googlefonts/golos-text)
-Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type/Jost)
-Copyright 2018 The Handjet Project Authors (https://github.com/rosettatype/Handjet/)

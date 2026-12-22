@@ -48,7 +48,7 @@ pub struct Stash {
     /// my devices nearby to send to: key, name, phone
     pub devs: Vec<(String, String, bool)>,
     pub shown: bool, show: (f32, f32), sh2: (f32, f32), pulse: (f32, f32), last_n: usize, fill: f32, pub pos: (i32, i32), pub over: bool, m: (f32, f32), inside: bool, down: Option<(Hit, (f32, f32))>, pub sel: Vec<String>, anchor: usize, band: Option<((f32, f32), Vec<String>)>,
-    scroll: f32, anim: HashMap<u64, f32>, back_at: Instant, back_sum: u64, back_new: bool, pub hide_at: Option<Instant>, pub out: bool, pub self_drop: bool, pub theme: usize, pub tint: f32, pub plain: bool, t: f32,
+    scroll: f32, anim: HashMap<u64, f32>, back_at: Instant, back_sum: u64, back_new: bool, pub hide_at: Option<Instant>, pub out: bool, pub self_drop: bool, pub tint: f32, pub plain: bool, t: f32,
 }
 
 impl Stash {
@@ -60,7 +60,7 @@ impl Stash {
             let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, w!("OstrovStash"), w!("Контейнер"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None).unwrap_or_default();
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             Stash { hwnd, g: None, s: 1., items, icons: HashMap::new(), devs: vec![], shown: false, show: (0., 0.), sh2: (0., 0.), pulse: (0., 0.), last_n: 0, fill: 0., pos: pos.unwrap_or((-1, -1)), over: false, m: (0., 0.), inside: false, down: None, sel: vec![], anchor: 0, band: None,
-                scroll: 0., anim: HashMap::new(), back_at: Instant::now(), back_sum: 0, back_new: false, hide_at: None, out: false, self_drop: false, theme: 0, tint: 0.5, plain: false, t: 0. }
+                scroll: 0., anim: HashMap::new(), back_at: Instant::now(), back_sum: 0, back_new: false, hide_at: None, out: false, self_drop: false, tint: 0.5, plain: false, t: 0. }
         }
     }
     /// Shown, or still on screen while it closes (the window goes away only at the very end).
@@ -296,32 +296,27 @@ impl Stash {
         let has = g.backdrop.is_some();
         let dn = self.tint.clamp(0., 1.);
         let two = |a: f32, b: f32, c: f32| if dn < 0.5 { mix(a, b, dn * 2.) } else { mix(b, c, dn * 2. - 1.) };
-        let th = &crate::themes::ALL[self.theme]; g.pal = th.pal; g.fonts_now = th.fonts; g.round = th.round;
-        let solid = th.bg.filter(|_| !th.glassy()); let pearl = th.pal.light && solid.is_none();
-        let tc = solid.map(|v| rgb(v)).unwrap_or(if pearl { Col(0.955, 0.95, 0.985, 1.) } else { Col(0.035, 0.038, 0.05, 1.) });
-        let has = has && solid.is_none();
-        let rad = (rc.h / 2.).min(th.rad.min(26.)).min(rc.w / 2.);
+        let rad = (rc.h / 2.).min(26.).min(rc.w / 2.);
         let gl = Glass {
-            dens: [two(0.14, 1., 1.), two(0.64, 0.78, 0.9), if has || solid.is_some() || pearl { 1. } else { two(0.60, 0.88, 1.) }, 0.],
+            dens: [two(0.14, 1., 1.), two(0.64, 0.78, 0.9), if has { 1. } else { two(0.60, 0.88, 1.) }, 0.],
             win: [g.w as f32, g.h as f32, s, 0.],
             r0: [rc.cx() * s, rc.cy() * s, rc.w / 2. * s, rc.h / 2. * s],
             r1: [rad * s, 0., 0., 0.],
-            tint: [tc.0, tc.1, tc.2, if solid.is_some() { 1. } else if pearl { if has { two(0.80, 0.88, 0.98) } else { 0.98 } } else if has { two(0., 0.54, 0.97) } else { 0.82 }],
+            tint: [0.035, 0.038, 0.05, if has { two(0., 0.54, 0.97) } else { 0.82 }],
             accent: [0.39, 0.82, 1., 0.22 * over],
             p: [1., 34. * s, self.m.0 * s, self.m.1 * s],
-            q: [if self.theme == 0 { light } else { 0. }, 10. * s, 1., if has { 1. } else { 0. }],
+            q: [light, 10. * s, 1., if has { 1. } else { 0. }],
             quad: [0., 0., g.w as f32, g.h as f32],
             ..Default::default()
         };
         g.begin(&gl);
-        if solid.is_some() { let o = outline(rc, rad); g.poly(&o, tc, None); if !th.pal.light { g.poly_line(&outline(rc.inset(0.5), rad), white(0.14), 1.); } }
         let a = sm(0.45, 1., o);
         g.op = a;
         g.clip(rc);
         if items.is_empty() {
             let c = rc;
-            g.rline(c.inset(9.), 18., mix_c(g.map(white(0.16)), g.map(BLUE.a(0.9)), over), 1.5);
-            g.icon(icons::PACKAGE, c.cx(), c.y + 50., 28., mix_c(g.map(T2), g.map(BLUE), over), 1.8, false);
+            g.rline(c.inset(9.), 18., mix_c(white(0.16), BLUE.a(0.9), over), 1.5);
+            g.icon(icons::PACKAGE, c.cx(), c.y + 50., 28., mix_c(T2, BLUE, over), 1.8, false);
             g.text(if self.over { "Отпускай" } else { "Бросай сюда" }, r(c.x, c.y + 74., c.w, 22.), F::Semi, 15., T1, Al::C);
             g.text("заберёшь, когда понадобятся", r(c.x + 10., c.y + 98., c.w - 20., 18.), F::Reg, 11.5, T2, Al::C);
         } else {
@@ -331,7 +326,7 @@ impl Stash {
             let tw = g.width("Контейнер", F::Semi, 14.);
             g.text(&items.len().to_string(), r(c.x + 50. + tw, c.y + 10., 40., 28.), F::Med, 13., T3, Al::L);
             let x = self_close(c);
-            g.circle(x.cx(), x.cy(), 13., mix_c(g.map(white(0.10)), g.map(rgb(0xFF453A)), hcl));
+            g.circle(x.cx(), x.cy(), 13., mix_c(white(0.10), rgb(0xFF453A), hcl));
             g.icon(icons::X, x.cx(), x.cy(), 13., T1, 2., false);
             let gr = r(c.x + 10., c.y + 48., c.w - 20., c.h - 48. - 52. - dh);
             g.clip(gr);
@@ -366,7 +361,7 @@ impl Stash {
             }
             if !devs.is_empty() { let t = if ns0 > 0 && ns0 < items.len() { format!("Отправить выбранные ({ns0}) на:") } else { "Отправить на:".to_string() }; g.text(&t, r(c.x + 14., dbtn[0].y - 18., c.w - 28., 15.), F::Reg, 11., T2, Al::L); }
             let b = r(c.x + 12., c.bottom() - 46., c.w - 24., 34.);
-            g.rrect(b, 17., mix_c(g.map(white(0.10)), g.map(BLUE.a(0.45)), hall));
+            g.rrect(b, 17., mix_c(white(0.10), BLUE.a(0.45), hall));
             let ns = items.iter().filter(|x| self.sel.contains(x)).count();
             let lbl = if items.len() == 1 { "Тяни, куда нужно".to_string() } else if ns > 0 && ns < items.len() { format!("Взять выбранные · {ns}") } else { format!("Взять все · {}", items.len()) };
             let lw = g.width(&lbl, F::Med, 12.5);
