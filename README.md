@@ -56,19 +56,6 @@ Select French or English text anywhere and press <kbd>Alt</kbd> + <kbd>T</kbd> (
 
 <p align="center"><img src="docs/img/translate.png" alt="Quick translation" width="80%"></p>
 
-### Download videos — <kbd>Alt</kbd> + <kbd>D</kbd>
-Select a video link anywhere — YouTube, TikTok, Instagram, VK, X, Twitch, Reddit, Vimeo, SoundCloud and the other sites [yt-dlp supports](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) — or just be on the video's page in your browser — and press <kbd>Alt</kbd> + <kbd>D</kbd>. Pick **Video** (1080p, or 2K when the video has it; the best it has when there is no 1080p) or **Audio** (MP3 at 320 kbps or lossless WAV). Sites that only have sound (like SoundCloud) go straight to the audio choice. For sites that want you signed in (Instagram, often), sign in once in Firefox — Capsule uses that sign-in. The capsule shows the progress, and when the file is ready a click shows it in your Downloads folder.
-
-<p align="center"><img src="docs/img/download.png" alt="Downloading a video" width="90%"></p>
-
-The first time, Capsule fetches [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [FFmpeg](https://ffmpeg.org) with the small [QuickJS](https://github.com/quickjs-ng/quickjs) engine YouTube now requires (about 100 MB, once) and keeps yt-dlp up to date. Download only what you have the right to.
-
-### Shortcuts of any program — hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd>
-Hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> for a second and the capsule shows the keyboard shortcuts of the program in front: ready lists for Photoshop, Illustrator, browsers, Explorer, Telegram, Discord, Word, Excel, VS Code, Sublime Text and CapCut; for other programs, what their menus say, and Windows' own. Let go and it closes.
-
-### Voice typing — hold the right <kbd>Ctrl</kbd>
-Hold the right <kbd>Ctrl</kbd>, speak, let go: the words are typed wherever the cursor is — a chat, a browser, Word. Russian, French, English and the other languages Whisper knows are recognised on your computer by [whisper.cpp](https://github.com/ggml-org/whisper.cpp); the language follows the keyboard layout of the program you type into (Russian layout — Russian); the Whisper "small" model (about 470 MB) is downloaded once, the first time; it is tuned for speed.
-
 ### Nearby — phone, Mac and PC on the same Wi-Fi
 In **Friends → Nearby** you see the phones, Macs and PCs on your Wi-Fi that run [LocalSend](https://localsend.org) (free for Android, iPhone, macOS, Windows and Linux) — Capsule speaks its protocol, so this PC shows up in their LocalSend too. Drag a file onto a device to send it; the clipboard button sends what you copied (text, or files copied in Explorer). From a phone or Mac, send to this PC in LocalSend: files land in the box, text goes straight to the clipboard — press Ctrl+V. Star your own devices: they send without questions, everyone else gets asked once. A device is recognised by its certificate, which can't be faked by another device on the network. No internet needed, Wi-Fi speed. The first time, allow Capsule in the Windows Firewall prompt.
 
@@ -83,18 +70,20 @@ In the **Friends** tab, create an invite code and send it to a friend (it works 
 ### Your own keys
 Every Capsule key can be changed in Settings: click it and press the new keys (<kbd>Esc</kbd> keeps the old ones, <kbd>Backspace</kbd> turns it off).
 
-### Remove the background — drag a picture onto the capsule
-Drag one or more pictures (PNG, JPG, WebP, HEIC…) onto the capsule and drop them on **Remove background**. A PNG with a transparent background appears next to the original ("… без фона.png"). It all happens on your computer: the first time Capsule fetches the [ISNet](https://github.com/xuebinqin/DIS) model and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (about 185 MB, once), both checked against known fingerprints.
-
 ### A box for files
 Grab some files, give the mouse a quick shake — a glass box appears right under the pointer. Drop the files in and take them out later wherever you need them, like cut and paste you can see.
 
 <p align="center"><img src="docs/img/container.png" alt="The file box" width="45%"></p>
 
 ### Shelf, timer, clipboard and more
-Drop folders on the island to keep them on the shelf. A two-ring timer, a to-do list, clipboard history and quick actions (screenshot, microphone, theme, Task Manager, recycle bin, lock).
+Drop folders on the island to keep them on the shelf. A two-ring timer, a to-do list, clipboard history, a calculator with buttons (or type: `200 + 15%`, `(2 + 3)^2 / 7`), and disk cleaning: one button clears old temporary files, crash dumps and graphics caches on the system drive — and the Recycle Bin, only if you tick it. Browsers are never touched, so you stay signed in everywhere.
 
 <p align="center"><img src="docs/img/tools.png" alt="Tools" width="100%"></p>
+
+### Themes
+Seven themes on the Themes tab, from clear glass to watch dials, a radio and a poster. Colours, type, shapes and the layout of Home change; everything keeps working the same.
+
+<p align="center"><img src="docs/img/themes.png" alt="Themes" width="100%"></p>
 
 ### Settings and updates
 The glass density, auto-hiding, the layout hint, what is visible in screen recordings — and updates: Capsule checks GitHub on its own and updates itself in one click.
@@ -123,9 +112,6 @@ The glass density, auto-hiding, the layout hint, what is visible in screen recor
 | <kbd>Alt</kbd> + <kbd>Q</kbd> | open or close the island |
 | <kbd>Alt</kbd> + <kbd>T</kbd> | translate the selected text |
 | <kbd>Ctrl</kbd> + <kbd>C</kbd> twice | translate what you just copied |
-| <kbd>Alt</kbd> + <kbd>D</kbd> | download the selected video link (or the open video) |
-| hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> | shortcuts of the program in front |
-| hold right <kbd>Ctrl</kbd> | voice typing |
 | shake files while dragging | open the file box |
 | <kbd>Tab</kbd> | next tab · <kbd>Enter</kbd> open what you found · <kbd>Space</kbd> pause the music |
 | right click on the capsule | settings |
@@ -143,11 +129,8 @@ No accounts, no ads, no analytics. Capsule only goes online for:
 | Weather | `open-meteo.com` | if you set a city |
 | Translation | `translate.googleapis.com`, `api.mymemory.translated.net` | only the text you ask to translate |
 | Updates | `api.github.com`, `github.com` | at start and twice a day |
-| Video downloads | the site of the link, `i.ytimg.com` for YouTube pictures; `github.com` for yt-dlp and FFmpeg | only when you download |
-| Voice typing | `huggingface.co`, once, for the speech model; what you say never leaves your computer | the first time only |
 | Nearby | devices on your own network only (LocalSend protocol, HTTPS) | always listening on port 53317 |
 | Friends | the friend's computer directly; n0.computer relay and address lookup to find each other (all encrypted end to end) | only when friends are used |
-| Background removal | `github.com`, once, for the model and ONNX Runtime; pictures never leave your computer | the first time only |
 
 Settings, notes and tasks stay in `%APPDATA%\Capsule` on your computer.
 

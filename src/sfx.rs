@@ -5,10 +5,10 @@ use windows::core::PCWSTR;
 use windows::Win32::Media::Audio::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sfx { Open, Close, Done, Poke, Ask, Listen, Stop, Error, Tick }
+pub enum Sfx { Open, Close, Done, Poke, Ask, Error, Tick }
 
 #[allow(dead_code)]
-const ALL: [Sfx; 9] = [Sfx::Open, Sfx::Close, Sfx::Done, Sfx::Poke, Sfx::Ask, Sfx::Listen, Sfx::Stop, Sfx::Error, Sfx::Tick];
+const ALL: [Sfx; 7] = [Sfx::Open, Sfx::Close, Sfx::Done, Sfx::Poke, Sfx::Ask, Sfx::Error, Sfx::Tick];
 
 /// WAV files kept 4-byte aligned so Windows can read them in place.
 #[repr(C, align(4))]
@@ -22,8 +22,6 @@ fn bytes(s: Sfx) -> &'static [u8] {
         Sfx::Done => wav!("../assets/sfx/done.wav"),
         Sfx::Poke => wav!("../assets/sfx/poke.wav"),
         Sfx::Ask => wav!("../assets/sfx/ask.wav"),
-        Sfx::Listen => wav!("../assets/sfx/listen.wav"),
-        Sfx::Stop => wav!("../assets/sfx/stop.wav"),
         Sfx::Error => wav!("../assets/sfx/error.wav"),
         Sfx::Tick => wav!("../assets/sfx/tick.wav"),
     }

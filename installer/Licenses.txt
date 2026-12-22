@@ -235,14 +235,18 @@ miniz_oxide (MIT OR Zlib OR Apache-2.0) — Copyright (c) Frommi, oyvindln and c
 
 iroh (MIT or Apache-2.0) — https://github.com/n0-computer/iroh
 tokio (MIT) — https://tokio.rs
-whisper.cpp (MIT) — https://github.com/ggml-org/whisper.cpp — carried inside Capsule for voice typing
 
-=== Downloaded on first use, not included / Скачиваются при первом использовании, не входят в установщик ===
-yt-dlp (The Unlicense) — https://github.com/yt-dlp/yt-dlp
-FFmpeg (GPL; build from https://github.com/yt-dlp/FFmpeg-Builds) — https://ffmpeg.org
-QuickJS-ng (MIT) — https://github.com/quickjs-ng/quickjs
-ONNX Runtime (MIT) — https://github.com/microsoft/onnxruntime
-ISNet / DIS model "isnet-general-use" (Apache-2.0) — https://github.com/xuebinqin/DIS, ONNX build from https://github.com/danielgatis/rembg
-Whisper "small" model (MIT, OpenAI), ggml build — https://huggingface.co/ggerganov/whisper.cpp
 hyper, rustls, tokio-rustls, rcgen, socket2, netdev (MIT / Apache-2.0) — https://hyper.rs, https://github.com/rustls/rustls, https://github.com/rustls/rcgen
 LocalSend protocol (MIT, protocol description) — https://github.com/localsend/protocol
+
+=== Шрифты тем (SIL Open Font License 1.1, текст лицензии выше, у шрифта Inter) ===
+
+В программу вошли части шрифтов Inter Tight, JetBrains Mono, Onest, Golos Text, Jost
+и Handjet; они обрезаны до нужных знаков, местами дополнены знаками друг друга и переименованы.
+
+Copyright 2022 The Inter Project Authors (https://github.com/rsms/inter-tight)
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+Copyright 2021 The Onest Project Authors (https://github.com/simpals/onest)
+Copyright 2019 The Golos Text Project Authors (https://github.com/googlefonts/golos-text)
+Copyright 2020 The Jost Project Authors (https://github.com/indestructible-type/Jost)
+Copyright 2018 The Handjet Project Authors (https://github.com/rosettatype/Handjet/)

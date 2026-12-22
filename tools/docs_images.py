@@ -65,12 +65,6 @@ for n, o in [('09_home', 'home'), ('15_desk', 'desktop'), ('18_shelf', 'shelf'),
 # ---- the container on its own wallpaper
 L = mk('93_stash_many'); img = wallpaper(L.shape[1] + 120, L.shape[0] + 60); img = over(img, L, 60, 30); img.save(f'{OUT}/container.png')
 
-# ---- YouTube download: the choice, the live progress, done
-W, H = 1500, 560; img = wallpaper(W, H)
-for n, y in [('23_dl_kind', 10), ('27_dl_progress', 255), ('29_dl_saved', 395)]:
-    L = mk(n); b = bbox(L, 30); img = over(img, L, (W - (b[2] - b[0])) // 2, y, b)
-img.save(f'{OUT}/download.png')
-
 # ---- installer
 for n, o in [('s1_welcome', 'setup'), ('s4_done', 'setup_done'), ('s6_uninstall', 'uninstall')]:
     L = layer(glob.glob(f'{SS}/{n}_*.bgra')[0]); b = bbox(L, 50)

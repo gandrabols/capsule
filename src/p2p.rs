@@ -80,7 +80,7 @@ type St = Arc<Mutex<State>>;
 fn home_override() -> Option<PathBuf> { if cfg!(feature = "diag") { std::env::var("CAP_HOME").ok().filter(|s| !s.is_empty()).map(PathBuf::from) } else { None } }
 fn dir() -> PathBuf { home_override().unwrap_or_else(|| PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME)) }
 /// Files from friends go straight into Downloads (they also show in the box).
-fn inbox() -> PathBuf { home_override().map(|h| h.join("Inbox")).unwrap_or_else(crate::dl::downloads) }
+fn inbox() -> PathBuf { home_override().map(|h| h.join("Inbox")).unwrap_or_else(crate::sys::downloads) }
 fn rnd64() -> u64 { let mut b = [0u8; 8]; random(&mut b); u64::from_le_bytes(b) }
 fn random(b: &mut [u8]) {
     use windows::Win32::Security::Cryptography::*;

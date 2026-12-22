@@ -36,13 +36,20 @@ pub fn start(bus: Bus) -> Sender<Cmd> {
         let mut art_id = 0u64;
         let mut next_id = 1u64;
         let mut first = true;
+        let mut held: Option<Cmd> = None;
         loop {
-            let wait = if last.playing { 1000 } else { 2500 };
+            // changes arrive as events; this is only a check that none was missed
+            let wait = if last.playing { 2000 } else { 8000 };
             let wait = if art_tries > 0 { 350 } else { wait };
-            let cmd = if first { None } else {
+            let cmd = if let Some(c) = held.take() { Some(c) } else if first { None } else {
                 match rx.recv_timeout(Duration::from_millis(wait)) { Ok(c) => Some(c), Err(RecvTimeoutError::Timeout) => None, Err(_) => return }
             };
             first = false;
+            // players report one change as a burst of events: take them together
+            if matches!(cmd, Some(Cmd::Changed)) {
+                std::thread::sleep(Duration::from_millis(40));
+                while let Ok(c) = rx.try_recv() { if !matches!(c, Cmd::Changed) { held = Some(c); break } }
+            }
             let list: Vec<_> = mgr.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
             let id = |s: &GlobalSystemMediaTransportControlsSession| s.SourceAppUserModelId().map(|h| h.to_string()).unwrap_or_default();
             let playing = |s: &GlobalSystemMediaTransportControlsSession| s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).map(|x| x == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing).unwrap_or(false);

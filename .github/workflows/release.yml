@@ -41,7 +41,7 @@ jobs:
         if: steps.ver.outputs.skip != '1'
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64 cmake python3-pil python3-numpy
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 python3-pil python3-numpy
           rustup toolchain install   # the version pinned in rust-toolchain.toml
           rustc --version
 
@@ -51,10 +51,6 @@ jobs:
             ~/.cargo/registry
             target
           key: cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-
-      - name: Build whisper.cpp (voice typing)
-        if: steps.ver.outputs.skip != '1'
-        run: bash tools/build_whisper.sh
 
       - name: Build Capsule
         if: steps.ver.outputs.skip != '1'

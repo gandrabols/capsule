@@ -29,16 +29,16 @@ pub fn start(bus: Bus, city: String) -> Sender<Cmd> {
     let (tx, rx) = channel();
     std::thread::spawn(move || unsafe {
         let (mut pi, mut pt) = (0u64, 0u64);
-        let (mut pn, mut pnt) = (net(), Instant::now());
+        let (mut pn, mut pnt) = ((0u64, 0u64), Instant::now());
         let mut city = city;
         let mut wt: Option<Instant> = None;
         let mut wlast = Duration::from_secs(0);
         let mut active = false;
         let mut first = true;
         loop {
-            match rx.recv_timeout(Duration::from_millis(if first { 1 } else if active { 1000 } else { 10000 })) {
+            match rx.recv_timeout(Duration::from_millis(if first { 1 } else if active { 2000 } else { 30000 })) {
                 Ok(Cmd::City(c)) => { city = c; wt = None; }
-                Ok(Cmd::Active(a)) => { active = a; if !a { continue } }
+                Ok(Cmd::Active(a)) => { active = a; if !a { continue } pn = net(); pnt = Instant::now(); }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
             }
@@ -57,8 +57,11 @@ pub fn start(bus: Bus, city: String) -> Sender<Cmd> {
             let (mut fr, mut tt) = (0u64, 0u64);
             let drv = wide(&format!("{}\\", std::env::var("SystemDrive").unwrap_or("C:".into())));
             if GetDiskFreeSpaceExW(PCWSTR(drv.as_ptr()), None, Some(&mut tt), Some(&mut fr)).is_ok() && tt > 0 { s.disk = 1. - fr as f32 / tt as f32; s.disk_free = fr as f32 / 1073741824.; }
-            let n = net(); let dt = pnt.elapsed().as_secs_f64().max(0.05);
-            s.down = n.0.saturating_sub(pn.0) as f64 / dt; s.up = n.1.saturating_sub(pn.1) as f64 / dt; pn = n; pnt = Instant::now();
+            // the list of adapters is slow to get: only while somebody looks at the speed
+            if active && pnt.elapsed().as_millis() > 200 {
+                let n = net(); let dt = pnt.elapsed().as_secs_f64();
+                s.down = n.0.saturating_sub(pn.0) as f64 / dt; s.up = n.1.saturating_sub(pn.1) as f64 / dt; pn = n; pnt = Instant::now();
+            }
             let mut p = SYSTEM_POWER_STATUS::default();
             if GetSystemPowerStatus(&mut p).is_ok() && p.BatteryFlag & 128 == 0 && p.BatteryLifePercent <= 100 { s.bat = Some((p.BatteryLifePercent as f32 / 100., p.ACLineStatus == 1)); }
             bus.send(Ev::Stats(s));
@@ -210,5 +213,15 @@ fn http1(host: &str, path: &str, way: Option<Option<&str>>) -> Option<Vec<u8>> {
         } else { LAST.store(GetLastError().0, std::sync::atomic::Ordering::Relaxed); }
         for x in [q, c, s] { if !x.is_null() { let _ = WinHttpCloseHandle(x); } }
         out
+    }
+}
+
+/// The Downloads folder: received files go there.
+pub fn downloads() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    unsafe {
+        use windows::Win32::UI::Shell::*;
+        SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None).ok().and_then(|p| { let s = p.to_string().ok(); windows::Win32::System::Com::CoTaskMemFree(Some(p.0 as *const _)); s }).map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(std::env::var("USERPROFILE").unwrap_or_default()).join("Downloads"))
     }
 }

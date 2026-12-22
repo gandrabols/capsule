@@ -1,6 +1,5 @@
 // Capsule's own keys, watched with a low-level keyboard hook so any of them can be changed in Settings.
-// Press keys (open, translate, download) act on the key itself; hold keys (shortcuts sheet, voice) act on
-// what is held on its own for a moment. A browser's own Alt + D is pressed by Capsule when it needs the link.
+// Open and translate act on the key itself.
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -9,37 +8,29 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// A press key fired: wParam is the action (0 open, 1 translate, 2 download).
 pub const WM_ACT: u32 = WM_APP + 21;
-/// A hold key: wParam = action << 4 | state (1 held on its own, 0 let go, 2 joined by another key).
-pub const WM_HOLD: u32 = WM_APP + 22;
 /// While setting a key in Settings: wParam is the new binding (packed), or u32::MAX for "cancelled".
 pub const WM_CAUGHT: u32 = WM_APP + 23;
 
-pub const OPEN: usize = 0; pub const TRANSLATE: usize = 1; pub const DOWNLOAD: usize = 2; pub const CHEAT: usize = 3; pub const VOICE: usize = 4;
-pub const NAMES: [&str; 5] = ["открыть остров", "перевести выделенное", "скачать видео", "держать: шпаргалка", "держать: голос"];
+pub const OPEN: usize = 0; pub const TRANSLATE: usize = 1;
+pub const NAMES: [&str; 2] = ["открыть остров", "перевести выделенное"];
 // modifier bits
 const C: u32 = 1; const A: u32 = 2; const S: u32 = 4; const W: u32 = 8;
 /// Packed as mods << 16 | key; key 0 means "these modifiers on their own"; 0 altogether means "off".
-pub const DEFAULTS: [u32; 5] = [A << 16 | 0x51, A << 16 | 0x54, A << 16 | 0x44, (C | A) << 16, 0xA3];
+pub const DEFAULTS: [u32; 2] = [A << 16 | 0x51, A << 16 | 0x54];
 
-static BINDS: [AtomicU32; 5] = [AtomicU32::new(DEFAULTS[0]), AtomicU32::new(DEFAULTS[1]), AtomicU32::new(DEFAULTS[2]), AtomicU32::new(DEFAULTS[3]), AtomicU32::new(DEFAULTS[4])];
+static BINDS: [AtomicU32; 2] = [AtomicU32::new(DEFAULTS[0]), AtomicU32::new(DEFAULTS[1])];
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 pub static ON: AtomicBool = AtomicBool::new(true);
 /// Keys we swallowed on the way down: their way up is swallowed too.
 static EATEN: AtomicU32 = AtomicU32::new(0);
 /// Modifiers held right now (our own count, from the events).
 static MODS: AtomicU32 = AtomicU32::new(0);
-/// Hold keys: armed (held alone), spoilt (something else came in since).
-static ARMED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
-static SPOILT: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// Setting a key: 0 none, else action + 1; and what was held so far for a hold key.
 static CATCH: AtomicUsize = AtomicUsize::new(0);
-static CAUGHT_MODS: AtomicU32 = AtomicU32::new(0);
-static CAUGHT_KEY: AtomicU32 = AtomicU32::new(0);
 
 pub fn get(a: usize) -> u32 { BINDS[a].load(Relaxed) }
 pub fn set(a: usize, b: u32) { BINDS[a].store(b, Relaxed); }
-pub fn catch(a: Option<usize>) { CATCH.store(a.map(|a| a + 1).unwrap_or(0), Relaxed); CAUGHT_MODS.store(0, Relaxed); CAUGHT_KEY.store(0, Relaxed); }
-pub fn is_hold(a: usize) -> bool { a >= CHEAT }
+pub fn catch(a: Option<usize>) { CATCH.store(a.map(|a| a + 1).unwrap_or(0), Relaxed); }
 
 fn modbit(vk: u32) -> u32 { match vk { 0x11 | 0xA2 | 0xA3 => C, 0x12 | 0xA4 | 0xA5 => A, 0x10 | 0xA0 | 0xA1 => S, 0x5B | 0x5C => W, _ => 0 } }
 fn post(m: u32, w: usize) { unsafe { let _ = PostMessageW(Some(HWND(TARGET.load(Relaxed) as *mut _)), m, WPARAM(w), LPARAM(0)); } }
@@ -110,35 +101,9 @@ fn event(vk: u32, down: bool) -> bool {
     let mods = MODS.load(Relaxed);
     // the way up of a key we kept
     if !down && EATEN.load(Relaxed) == vk { EATEN.store(0, Relaxed); return true }
-    // hold keys
-    let mut eat = false;
-    for (i, a) in [CHEAT, VOICE].into_iter().enumerate() {
-        let b = get(a); if b == 0 { continue }
-        let (bm, bk) = (b >> 16, b & 0xFFFF);
-        let send = |st: usize| post(WM_HOLD, a << 4 | st);
-        if bk == 0 {
-            // modifiers on their own
-            if bit != 0 {
-                if down && mods == bm && !SPOILT[i].load(Relaxed) && !ARMED[i].swap(true, Relaxed) { send(1); }
-                if !down {
-                    if ARMED[i].swap(false, Relaxed) { send(0); }
-                    if mods == 0 { SPOILT[i].store(false, Relaxed); }
-                }
-            } else if down && mods != 0 { SPOILT[i].store(true, Relaxed); if ARMED[i].swap(false, Relaxed) { send(2); } }
-        } else {
-            // one key held on its own
-            if vk == bk || (bk == 0xA3 && vk == 0xA3) {
-                if down { if mods & !bit == 0 && !ARMED[i].swap(true, Relaxed) { send(1); } }
-                else if ARMED[i].swap(false, Relaxed) { send(0); }
-                // a key that is not a modifier belongs to Capsule now
-                if bit == 0 { eat = true; }
-            } else if down && ARMED[i].swap(false, Relaxed) { send(2); }
-        }
-    }
-    if eat { return true }
     // press keys
     if down && bit == 0 {
-        for a in [OPEN, TRANSLATE, DOWNLOAD] {
+        for a in [OPEN, TRANSLATE] {
             let b = get(a);
             if b == 0 || b & 0xFFFF != vk || b >> 16 != mods { continue }
             // a key held down repeats: one press is one press
@@ -151,8 +116,7 @@ fn event(vk: u32, down: bool) -> bool {
     false
 }
 
-/// Settings is waiting for a new key: press keys take the first real key with its modifiers; hold keys take
-/// what was held once everything is let go. Esc cancels, Backspace turns the key off.
+/// Settings is waiting for a new key: the first real key with its modifiers. Esc cancels, Backspace turns the key off.
 fn catching(vk: u32, down: bool) -> bool {
     let a = CATCH.load(Relaxed) - 1;
     let bit = modbit(vk);
@@ -161,24 +125,11 @@ fn catching(vk: u32, down: bool) -> bool {
     let done = |b: u32| { CATCH.store(0, Relaxed); post(WM_CAUGHT, b as usize); };
     if down && bit == 0 && vk == 0x1B { done(u32::MAX); return true }
     if down && bit == 0 && vk == 0x08 && mods == 0 { done(0); return true }
-    if !is_hold(a) {
-        if down && bit == 0 {
-            if mods == 0 && !lonely_ok(vk) { return true }
-            EATEN.store(vk, Relaxed);
-            done(mods << 16 | vk);
-        }
-        return true
-    }
-    if down {
-        CAUGHT_MODS.fetch_or(bit, Relaxed);
-        if CAUGHT_KEY.load(Relaxed) == 0 { CAUGHT_KEY.store(vk, Relaxed); }
-        else if bit == 0 || CAUGHT_KEY.load(Relaxed) != vk { CAUGHT_KEY.store(u32::MAX, Relaxed); }
-    } else if mods == 0 {
-        // everything let go: one key alone, or two or more modifiers together
-        let (k, m) = (CAUGHT_KEY.load(Relaxed), CAUGHT_MODS.load(Relaxed));
-        CAUGHT_KEY.store(0, Relaxed); CAUGHT_MODS.store(0, Relaxed);
-        if k != u32::MAX && k != 0 && (bit == 0 || k == vk) && (modbit(k) == 0 || m.count_ones() == 1) { done(k); }
-        else if m.count_ones() >= 2 { done(m << 16); }
+    let _ = a;
+    if down && bit == 0 {
+        if mods == 0 && !lonely_ok(vk) { return true }
+        EATEN.store(vk, Relaxed);
+        done(mods << 16 | vk);
     }
     true
 }

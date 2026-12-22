@@ -85,7 +85,7 @@ fn home_override() -> Option<PathBuf> { if cfg!(feature = "diag") { std::env::va
 /// Received files go straight into Downloads, on Windows and on a Mac (on Windows they also show in the box).
 fn inbox() -> PathBuf {
     if let Some(h) = home_override() { return h.join("Inbox") }
-    #[cfg(windows)] { crate::dl::downloads() }
+    #[cfg(windows)] { crate::sys::downloads() }
     #[cfg(not(windows))] { PathBuf::from(std::env::var("HOME").unwrap_or(".".into())).join("Downloads") }
 }
 /// Where the certificate is kept.

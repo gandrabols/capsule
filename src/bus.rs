@@ -41,22 +41,13 @@ pub enum Ev {
     UpdProg(f32),
     UpdReady(String),
     UpdFail(String),
-    /// YouTube: title and best height, or what went wrong
-    DlInfo(u64, Result<(String, u32), String>),
-    DlThumb(u64, u32, u32, Vec<u8>),
-    /// progress 0..1 and stage (1 downloading, 2 joining or converting)
-    DlProg(u64, f32, u8),
-    DlDone(u64, Result<String, String>),
-    /// getting yt-dlp and FFmpeg ready the first time
-    DlPrep(f32, String),
+    /// disk cleaning: what was found, and how much space came back
+    Junk(crate::clean::Junk),
+    Cleaned(u64),
     /// friends (p2p.rs)
     P2p(crate::p2p::PEv),
     /// devices on the same Wi-Fi (lan.rs)
     Lan(crate::lan::LEv),
-    /// voice typing: 0 listening, 1 recognising
-    Voice(u8),
-    /// the words heard, or what went wrong (empty: nothing to say)
-    VoiceDone(Result<String, String>),
 }
 pub const WM_WAKE: u32 = WM_APP + 1;
 

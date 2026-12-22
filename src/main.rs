@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"]
 #![allow(static_mut_refs)]
-mod app; mod audio; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod dl; mod bg; mod cheat; mod voice; mod p2p; mod lan; mod sfx; mod keys; mod sys; mod tr; mod upd;
+mod app; mod audio; mod calc; mod themes; mod clean; mod bus; mod capture; mod desk; mod gfx; mod icons; mod media; mod shot; mod stash; mod p2p; mod lan; mod sfx; mod keys; mod sys; mod tr; mod upd;
 use app::*;
 use bus::*;
 use std::sync::atomic::Ordering::Relaxed;
@@ -14,7 +14,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -34,7 +33,7 @@ struct Ui {
     app: App, rx: Receiver<Ev>, bus: Bus, view: HWND, hit: HWND, scale: f32, vx: i32, dirty: bool, last: Instant, rect: (i32, i32, i32, i32), track: bool,
     stash: stash::Stash, st_last: Instant, st_busy: bool,
     prev: HWND, modal: bool, fg: (isize, u16), stop: std::sync::Arc<std::sync::atomic::AtomicBool>, meter: bool, broken: bool, tick_at: Instant, own_clip: u32, edge_at: Option<Instant>, focused: bool,
-    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, dl_tx: std::sync::mpsc::Sender<dl::Cmd>, bg_tx: std::sync::mpsc::Sender<bg::Cmd>, voice_tx: std::sync::mpsc::Sender<voice::Cmd>, voice_on: bool, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, lan_tx: std::sync::mpsc::Sender<lan::Cmd>, dgrab: Option<(Instant, u8, u32, String, bool)>,
+    grab: Option<(Instant, u8, u32)>, cc: Option<(Instant, String)>, probe: HWND, probe_at: Option<Instant>, upd_tx: std::sync::mpsc::Sender<upd::Cmd>, p2p_tx: std::sync::mpsc::Sender<p2p::Cmd>, clean_tx: std::sync::mpsc::Sender<clean::Cmd>, lan_tx: std::sync::mpsc::Sender<lan::Cmd>,
 }
 static mut UI: Option<Ui> = None;
 fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_mut() } }
@@ -42,14 +41,11 @@ fn ui() -> Option<&'static mut Ui> { unsafe { (*std::ptr::addr_of_mut!(UI)).as_m
 fn now() -> Now { let t = unsafe { GetLocalTime() }; Now { y: t.wYear as i32, mo: t.wMonth as u32, d: t.wDay as u32, wd: (t.wDayOfWeek as u32 + 6) % 7, h: t.wHour as u32, mi: t.wMinute as u32 } }
 
 fn main() {
+    let _ = gfx::EXTRA_FONTS.set(&themes::FONT_FILES);
     let a: Vec<String> = std::env::args().collect();
     if a.get(1).map(|s| s == "--shot").unwrap_or(false) { shot::run(&a[2..]); return }
     #[cfg(feature = "diag")]
-    if a.get(1).map(|s| s == "--dltest").unwrap_or(false) { dl::selftest(&a[2]); return }
-    #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--nettest").unwrap_or(false) { p2p::nettest(); return }
-    #[cfg(feature = "diag")]
-    if a.get(1).map(|s| s == "--bgtest").unwrap_or(false) { bg::selftest(&a[2]); return }
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--p2pbot").unwrap_or(false) { p2p::bot(&a[2]); return }
     #[cfg(feature = "diag")]
@@ -57,7 +53,7 @@ fn main() {
     #[cfg(feature = "diag")]
     if a.get(1).map(|s| s == "--sfx").unwrap_or(false) { sfx::dump(&a[2]); return }
     #[cfg(feature = "diag")]
-    if a.get(1).map(|s| s == "--typetest").unwrap_or(false) { std::thread::sleep(std::time::Duration::from_secs(2)); voice::type_text(&a[2]); return }
+    if a.get(1).map(|s| s == "--cleantest").unwrap_or(false) { clean::selftest(); return }
     // used by the uninstaller: nobody should be left with an empty desktop
     // 2.x put a dock in place of the Windows taskbar: give the taskbar back
     taskbar_back();
@@ -123,17 +119,16 @@ unsafe fn run() -> Result<()> {
     app.autostart = autostart_get(); app.dark = theme_dark(); app.now = now(); app.icons_on = desk::icons_visible();
     let stash = stash::Stash::new(app.cfg.stash.clone(), app.cfg.stash_pos);
     let upd_tx = upd::start(bus.clone());
-    let dl_tx = dl::start(bus.clone());
-    let bg_tx = bg::start(bus.clone());
-    let voice_tx = voice::start(bus.clone());
+    voice_leftovers();
     let p2p_tx = p2p::start(bus.clone());
+    let clean_tx = clean::start(bus.clone());
     // friends on file: listen for them from the start
     if p2p::any() { let _ = p2p_tx.send(p2p::Cmd::Start); }
     // nearby devices (LocalSend): always listening, so a phone on the same Wi-Fi can send right away
     let alias = format!("{} · ПК", std::env::var("COMPUTERNAME").unwrap_or("ПК".into()).to_lowercase().split('-').next().unwrap_or("ПК"));
     let lan_tx = lan::start(bus.clone(), alias.clone(), app.cfg.lan_mine.clone());
     app.lan_alias = alias;
-    UI = Some(Ui { upd_tx, dl_tx, bg_tx, voice_tx, voice_on: false, p2p_tx, lan_tx, dgrab: None, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
+    UI = Some(Ui { upd_tx, p2p_tx, clean_tx, lan_tx, probe, probe_at: None, grab: None, cc: None, stash, st_last: Instant::now(), st_busy: false, app, rx, bus, view, hit, scale: s, vx, dirty: true, last: Instant::now(), rect: (0, 0, 0, 0), track: false, prev: HWND::default(), modal: false, fg: (0, 0), stop: Default::default(), meter: false, broken: false, tick_at: Instant::now(), own_clip: 0, edge_at: None, focused: false });
     let u = ui().unwrap();
     u.affinity();
     u.start_capture();
@@ -150,7 +145,7 @@ unsafe fn run() -> Result<()> {
     let _ = RegisterDragDrop(probe, &pdt);
     stash::watch(hit, s);
     keys::watch(hit);
-    u.stash.tint = u.app.cfg.tint; u.stash.plain = u.app.cfg.visible;
+    u.stash.tint = u.app.cfg.tint; u.stash.plain = !u.app.needs_back(); u.stash.theme = u.app.theme;
     u.stash.restore(); u.st_busy = true;
     #[cfg(feature = "diag")] diag(&format!("dropreg {_rd:?}"));
     let _ = ShowWindow(view, SW_SHOWNOACTIVATE);
@@ -168,7 +163,8 @@ unsafe fn run() -> Result<()> {
         }
         let u = ui().unwrap();
         if u.step() { continue }
-        let ms = u.app.next_wake();
+        // the pointer resting at the top edge is timed closely; otherwise the mouse hook wakes us when it gets there
+        let ms = u.app.next_wake().min(if u.edge_at.is_some() { 30 } else { u32::MAX });
         MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 }
@@ -182,7 +178,6 @@ fn on_stash_drop(e: desk::DropEv) {
     match e {
         Enter(..) | Over(..) => { u.stash.over = true; u.stash.hide_at = None; }
         Leave => u.stash.over = false,
-        Pictures(_) => {}
         Files(f) => {
             u.stash.over = false;
             // our own files coming back to where they were: nothing moves
@@ -222,7 +217,7 @@ pub extern "system" fn stash_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 
 fn on_drop(e: desk::DropEv) {
     let Some(u) = ui() else { return };
-    #[cfg(feature = "diag")] diag(&format!("drop {}", match &e { desk::DropEv::Enter(x, y) => format!("enter {x} {y}"), desk::DropEv::Over(x, y) => format!("over {x} {y}"), desk::DropEv::Leave => "leave".into(), desk::DropEv::Files(f) => format!("files {f:?}"), desk::DropEv::Pictures(b) => format!("pictures {b}") }));
+    #[cfg(feature = "diag")] diag(&format!("drop {}", match &e { desk::DropEv::Enter(x, y) => format!("enter {x} {y}"), desk::DropEv::Over(x, y) => format!("over {x} {y}"), desk::DropEv::Leave => "leave".into(), desk::DropEv::Files(f) => format!("files {f:?}") }));
     let own = u.modal; // something of ours is being dragged: it can only go to the home panel
     if own && !u.app.open { return }
     use desk::DropEv::*;
@@ -237,7 +232,6 @@ fn on_drop(e: desk::DropEv) {
             u.app.dropping = !own || matches!(u.app.tab, Tab::Home | Tab::Shelf);
         }
         Leave => u.app.dropping = false,
-        Pictures(b) => u.app.drop_pics = b && !own,
         Files(f) => {
             // on a friend in the open "Друзья" tab: straight to them
             if u.app.open && u.app.tab == Tab::Friends && !own {
@@ -248,8 +242,7 @@ fn on_drop(e: desk::DropEv) {
             let zone = if u.app.open { if u.app.tab == Tab::Home { 0 } else { 1 } } else { u.app.drop_zone() };
             u.app.dropping = false;
             let n = f.len();
-            if zone == 2 { u.app.no_bg(f); }
-            else if zone == 3 && n > 0 { u.app.p2p_pick(f); }
+            if zone == 2 && n > 0 { u.app.p2p_pick(f); }
             else if n == 0 { if !own { u.app.toast(Toast::Info(icons::X, "Сюда только файлы и папки".into()), 2.); } }
             else if zone == 0 {
                 u.add_dock(f);
@@ -289,7 +282,7 @@ impl Ui {
         self.app.shelf_add(f); self.app.cfg.save(); self.dirty = true;
     }
     fn start_capture(&mut self) {
-        capture::RUN.store(!self.app.cfg.visible, Relaxed);
+        capture::set_run(self.app.needs_back() && !self.app.fully_hidden());
         self.stop = Default::default();
         capture::start(self.bus.clone(), self.vx, 0, self.app.g.w, self.app.g.h, self.stop.clone());
     }
@@ -344,7 +337,7 @@ impl Ui {
         if self.probe_at.is_none() { return }
         self.probe_stop();
         let mut p = POINT::default(); unsafe { let _ = GetCursorPos(&mut p); }
-        self.stash.tint = self.app.cfg.tint; self.stash.plain = self.app.cfg.visible;
+        self.stash.tint = self.app.cfg.tint; self.stash.plain = !self.app.needs_back(); self.stash.theme = self.app.theme;
         self.stash.show_at(p); self.st_busy = true;
         #[cfg(feature = "diag")] diag(&format!("shake at {} {}", p.x, p.y));
     }
@@ -388,25 +381,25 @@ impl Ui {
     }
     fn save_stash(&mut self) { self.app.cfg.stash = self.stash.items.clone(); self.app.cfg.stash_pos = Some(self.stash.pos); self.app.cfg.save(); }
     fn step(&mut self) -> bool {
+        let mut lan = false;
         while let Ok(e) = self.rx.try_recv() {
+            lan |= matches!(e, Ev::Lan(_));
             if let Ev::Icon(p, Some(px)) = &e { if self.stash.shown { self.stash.icon(p, px); self.st_busy = true; } }
-            // the words go to the program that has the keyboard (never to the capsule itself)
-            if let Ev::VoiceDone(r) = &e {
-                self.voice_on = false;
-                #[cfg(feature = "diag")] diag(&format!("VOICE {r:?}"));
-                if let Ok(t) = r { if unsafe { GetForegroundWindow() } != self.hit { voice::type_text(t); } }
-            }
             if self.app.event(e) { self.dirty = true; }
         }
         if let Some(t) = self.stash.hide_at { if Instant::now() >= t { #[cfg(feature = "diag")] diag(&format!("hide_at over {} btn {}", self.stash.over, unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) })); self.stash.hide_at = None; if self.stash.items.is_empty() && (!self.stash.over || unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) >= 0 }) { self.stash.hide(); self.st_busy = true; } } }
-        if self.stash.animating() && (self.st_busy || self.stash.stale()) {
+        if !self.st_busy && self.stash.stale() { self.st_busy = self.stash.look(); }
+        if self.st_busy && self.stash.animating() {
             let dt = self.st_last.elapsed().as_secs_f32(); self.st_last = Instant::now();
-            self.stash.tint = self.app.cfg.tint; self.stash.plain = self.app.cfg.visible;
+            self.stash.tint = self.app.cfg.tint; self.stash.plain = !self.app.needs_back(); self.stash.theme = self.app.theme;
             self.st_busy = self.stash.frame(if dt > 0.1 { 1. / 60. } else { dt }, self.app.l.desk.as_ref());
-        } else { self.st_last = Instant::now(); }
+        } else {
+            self.st_last = Instant::now();
+            // a box that is not on screen has nothing to draw: left set, this flag kept the loop spinning without a pause
+            if !self.stash.animating() { self.st_busy = false; }
+        }
         if self.tick_at.elapsed().as_millis() >= 240 || self.app.next_wake() <= 6 { self.tick(); }
-        let devs: Vec<(String, String, bool)> = self.app.my_devices();
-        if devs != self.stash.devs { self.stash.devs = devs; self.st_busy = true; }
+        if std::mem::take(&mut lan) { let devs = self.app.my_devices(); if devs != self.stash.devs { self.stash.devs = devs; self.st_busy = self.stash.animating(); } }
         self.edge();
         #[cfg(feature = "diag")] { static mut P: String = String::new(); let n = format!("reveal {} tucked {} open {} inside {} hid {} peek_h {:.0} yt {:.0} hit {:?}", self.app.reveal, self.app.tucked(), self.app.open, self.app.inp.inside, self.app.hidden, self.app.target_h(), self.app.target_y(), self.rect); unsafe { if P != n { diag(&n); P = n; } } }
         if !(self.dirty || self.app.animating()) { return self.st_busy }
@@ -499,8 +492,9 @@ impl Ui {
         if k != self.rect { self.rect = k; unsafe { self.raise_view(); let _ = SetWindowPos(self.hit, Some(HWND_TOPMOST), k.0, k.1, k.2, k.3, SWP_NOACTIVATE | SWP_NOCOPYBITS); } }
         let v = self.app.rect();
         for (i, x) in [v.x, v.y, v.w, v.h].into_iter().enumerate() { capture::REG[i].store((x * s) as i32, Relaxed); }
-        capture::FPS.store(if self.app.open { 60 } else if self.app.tucked() { 8 } else { 30 }, Relaxed);
-        capture::RUN.store(!self.app.cfg.visible && !(self.app.hidden && self.app.fully_hidden()), Relaxed);
+        capture::FPS.store(if self.app.open { 30 } else { 15 }, Relaxed);
+        capture::set_run(self.app.needs_back() && !self.app.fully_hidden());
+        stash::edge_zone(self.vx + ((WW / 2. - 150.) * self.scale) as i32, self.vx + ((WW / 2. + 150.) * self.scale) as i32);
         let m = self.app.meter();
         if m != self.meter { self.meter = m; if let Some(a) = &self.app.l.audio { let _ = a.send(audio::Cmd::Meter(m)); } }
     }
@@ -535,7 +529,7 @@ impl Ui {
     fn acts(&mut self) {
         let list = std::mem::take(&mut self.app.acts);
         // whatever was just started should get the focus, not the previous window
-        let started = list.iter().any(|a| matches!(a, Act::Launch(_) | Act::Url(_) | Act::Lock));
+        let started = list.iter().any(|a| matches!(a, Act::Launch(_) | Act::Url(_)));
         for a in list {
             unsafe {
                 match a {
@@ -574,11 +568,6 @@ impl Ui {
                     Act::Drag(p) => { self.modal = true; SetTimer(Some(self.hit), 1, 15, None); let _ = ReleaseCapture(); desk::drag(self.hit, &p); let _ = KillTimer(Some(self.hit), 1); self.modal = false; self.app.inp.down = false; self.app.inp.release = true; self.app.dropping = false; self.dirty = true; if let Some(d) = &self.app.l.desk { let _ = d.send(desk::Cmd::Refresh); } }
                     Act::Url(s) => desk::launch(s, None),
                     Act::Copy(s) => self.copy(&s),
-                    Act::DlInfo(id, url) => { let _ = self.dl_tx.send(dl::Cmd::Info(id, url)); }
-                    Act::DlStart(id, url, k) => { let _ = self.dl_tx.send(dl::Cmd::Start(id, url, k)); }
-                    Act::DlCancel(id) => { let _ = self.dl_tx.send(dl::Cmd::Cancel(id)); }
-                    Act::NoBg(id, p) => { let _ = self.bg_tx.send(bg::Cmd::Run(id, p)); }
-                    Act::BgCancel(id) => { let _ = self.bg_tx.send(bg::Cmd::Cancel(id)); }
                     Act::Reveal(p) => { use std::os::windows::process::CommandExt; let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{p}\"")).spawn(); }
                     Act::UpdCheck => { let _ = self.upd_tx.send(upd::Cmd::Check); }
                     Act::Update(url, sha) => { let _ = self.upd_tx.send(upd::Cmd::Download(url, sha)); }
@@ -587,16 +576,15 @@ impl Ui {
                     Act::Repo => { windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), w!("https://github.com/gandrabols/capsule"), None, None, SW_SHOWNORMAL); }
                     Act::Translate(id, s) => tr::run(self.bus.clone(), id, s),
                     Act::Paste => if let Some(s) = clip_text(self.hit) { self.app.paste(&s); self.dirty = true; },
-                    Act::Lock => { let _ = LockWorkStation(); }
-                    Act::Theme => { self.app.dark = !self.app.dark; theme_set(self.app.dark); self.dirty = true; }
                     Act::Icons => { desk::toggle_icons(); self.app.cfg.hid_icons = !self.app.icons_on; self.app.cfg.save(); }
                     Act::Autostart(b) => autostart_set(b),
-                    Act::Capture => { self.affinity(); if self.app.cfg.visible { self.app.g.backdrop = None; } self.dirty = true; self.sync(); }
+                    Act::Capture => { self.affinity(); self.st_busy = true; capture::KICK.store(true, Relaxed); self.stash.plain = !self.app.needs_back(); self.stash.theme = self.app.theme; if self.app.cfg.visible { self.app.g.backdrop = None; } self.dirty = true; self.sync(); }
                     Act::Save => self.app.cfg.save(),
                     Act::Beep => { let _ = windows::Win32::Media::Audio::PlaySoundW(w!("Notification.Looping.Alarm2"), None, windows::Win32::Media::Audio::SND_ALIAS | windows::Win32::Media::Audio::SND_ASYNC); }
                     Act::CatchKey(a) => keys::catch(a),
                     Act::P2p(c) => { let _ = self.p2p_tx.send(c); }
                     Act::Lan(c) => { let _ = self.lan_tx.send(c); }
+                    Act::Junk(c) => { let _ = self.clean_tx.send(match c { None => clean::Cmd::Scan, Some(b) => clean::Cmd::Clean(b) }); }
                     Act::Sfx(s) => sfx::play(s),
                     // a file from a friend lands in the box, ready to be dragged anywhere
                     Act::ToBox(p) => { self.stash.add(vec![p]); self.stash.restore(); self.st_busy = true; self.save_stash(); }
@@ -627,7 +615,7 @@ impl Ui {
             }
             if let Some(s) = clip_text(self.hit) { let s = s.trim_end().to_string(); if !s.trim().is_empty() && s.len() < 200_000 {
                 // Ctrl+C twice on the same text: translate it
-                if self.grab.is_none() && self.dgrab.is_none() && GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 && GetForegroundWindow() != self.hit {
+                if self.grab.is_none() && GetAsyncKeyState(VK_CONTROL.0 as i32) < 0 && GetForegroundWindow() != self.hit {
                     let hit = self.cc.as_ref().map(|(t, p)| { let ms = t.elapsed().as_millis(); (70..700).contains(&ms) && *p == s }).unwrap_or(false);
                     #[cfg(feature = "diag")] diag(&format!("CC {hit} {s:?}"));
                     if hit { self.cc = None; self.app.tr_open(&s); self.acts(); self.dirty = true; } else { self.cc = Some((Instant::now(), s.clone())); }
@@ -676,102 +664,6 @@ fn key(vk: u16, up: bool) {
     }
 }
 impl Ui {
-    /// Alt + D: the selected video link; else, in a browser, the page's own; else the one already copied.
-    fn dgrab_start(&mut self) {
-        unsafe {
-            let f = GetForegroundWindow();
-            let prev = clip_text(self.hit).unwrap_or_default();
-            if f == self.hit || f.0.is_null() { return self.dgrab_done(dl::find_link(&prev)) }
-            self.dgrab = Some((Instant::now(), 0, GetClipboardSequenceNumber(), prev, is_browser(f)));
-            SetTimer(Some(self.hit), 13, 15, None);
-        }
-    }
-    fn dgrab_step(&mut self) {
-        unsafe {
-            let Some((t, st, seq, prev, browser)) = self.dgrab.clone() else { let _ = KillTimer(Some(self.hit), 13); return };
-            let ms = t.elapsed().as_millis();
-            let copy = || keys::send(&[(VK_CONTROL.0, false), (0x43, false), (0x43, true), (VK_CONTROL.0, true)]);
-            let set = |u: &mut Ui, st: u8| { u.dgrab = Some((Instant::now(), st, GetClipboardSequenceNumber(), prev.clone(), browser)); };
-            match st {
-                // let go of Alt and D first, or the copy would be Ctrl + Alt + C
-                0 => { let held = keys::held(keys::DOWNLOAD); if !held || ms > 900 { set(self, 1); self.dgrab.as_mut().unwrap().2 = seq; copy(); } }
-                1 => if GetClipboardSequenceNumber() != seq { set(self, 2); } else if ms > 350 { set(self, 3); },
-                2 => if ms > 40 { match clip_text(self.hit).as_deref().and_then(dl::find_link) { Some(u) => return self.dgrab_done(Some(u)), None => set(self, 3) } },
-                // nothing selected: a browser's address bar holds the page's link
-                3 => if browser { keys::send(&[(VK_MENU.0, false), (0x44, false), (0x44, true), (VK_MENU.0, true)]); set(self, 4); } else { return self.dgrab_done(dl::find_link(&prev)) },
-                4 => if ms > 160 { set(self, 5); copy(); },
-                5 => if GetClipboardSequenceNumber() != seq { set(self, 6); } else if ms > 400 { return self.dgrab_done(dl::find_link(&prev)) },
-                _ => if ms > 40 { let u = clip_text(self.hit).as_deref().and_then(dl::find_link).or_else(|| dl::find_link(&prev)); return self.dgrab_done(u) },
-            }
-        }
-    }
-    /// Ctrl + Alt: held on their own, the shortcuts show after a second; let go, they close.
-    fn cheat_key(&mut self, on: bool) {
-        unsafe {
-            if on { SetTimer(Some(self.hit), 14, 1000, None); return }
-            let _ = KillTimer(Some(self.hit), 14);
-        }
-        if self.app.cheat.is_some() { self.app.set_open(false); self.acts(); self.dirty = true; }
-    }
-    /// Right Ctrl: held a moment on its own, Capsule listens; let go, it types what it heard; another key, nothing.
-    fn voice_key(&mut self, w: usize) {
-        unsafe {
-            if w == 1 { SetTimer(Some(self.hit), 15, 300, None); return }
-            let _ = KillTimer(Some(self.hit), 15);
-        }
-        if self.voice_on { let _ = self.voice_tx.send(if w == 0 { voice::Cmd::Stop } else { voice::Cmd::Cancel }); }
-    }
-    fn voice_go(&mut self) {
-        unsafe {
-            let _ = KillTimer(Some(self.hit), 15);
-            if [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|v| GetAsyncKeyState(v.0 as i32) < 0) { return }
-        }
-        if self.voice_on { return }
-        self.voice_on = true;
-        // speak the language the keyboard is set to in the program in front
-        unsafe {
-            let f = GetForegroundWindow();
-            let t = GetWindowThreadProcessId(f, None);
-            let hkl = GetKeyboardLayout(t);
-            voice::LANG.store(voice::lang_for((hkl.0 as usize & 0xFFFF) as u16), std::sync::atomic::Ordering::Relaxed);
-        }
-        let _ = self.voice_tx.send(voice::Cmd::Start);
-    }
-    fn cheat_show(&mut self) {
-        unsafe {
-            let _ = KillTimer(Some(self.hit), 14);
-            // a click or a drag with Ctrl + Alt is something else
-            if [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].iter().any(|v| GetAsyncKeyState(v.0 as i32) < 0) { return }
-            let f = GetForegroundWindow();
-            let f = if f == self.hit || f.0.is_null() { self.prev } else { f };
-            let (name, groups) = cheat::for_window(f);
-            #[cfg(feature = "diag")] diag(&format!("CHEAT {name} {}", groups.len()));
-            self.app.hidden = false;
-            self.app.cheat_open(name, groups);
-        }
-        self.acts(); self.dirty = true;
-    }
-    fn dgrab_done(&mut self, u: Option<String>) {
-        #[cfg(feature = "diag")] diag(&format!("DGRAB {u:?}"));
-        unsafe { let _ = KillTimer(Some(self.hit), 13); }
-        self.dgrab = None; self.app.hidden = false;
-        match u { Some(u) => self.app.dl_open(&u), None => self.app.toast(Toast::DlFail("Не нашёл ссылку на видео".into()), 3.) }
-        self.acts(); self.dirty = true;
-    }
-}
-/// Chrome, Edge, Firefox and the like: Alt + D there selects the address bar.
-fn is_browser(h: HWND) -> bool {
-    unsafe {
-        let mut pid = 0; GetWindowThreadProcessId(h, Some(&mut pid));
-        let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
-        let mut b = [0u16; 512]; let mut n = b.len() as u32;
-        let ok = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(b.as_mut_ptr()), &mut n).is_ok();
-        let _ = CloseHandle(p);
-        if !ok { return false }
-        let s = String::from_utf16_lossy(&b[..n as usize]).to_lowercase();
-        let exe = s.rsplit('\\').next().unwrap_or("");
-        ["chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "browser.exe", "arc.exe", "zen.exe", "librewolf.exe", "waterfox.exe", "floorp.exe", "chromium.exe"].contains(&exe)
-    }
 }
 fn clip_text(h: HWND) -> Option<String> {
     unsafe {
@@ -801,12 +693,12 @@ fn autostart_set(on: bool) {
     }
 }
 fn theme_dark() -> bool { unsafe { let mut v = 1u32; let mut n = 4u32; let _ = RegGetValueW(HKEY_CURRENT_USER, THEME, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as *mut _), Some(&mut n)); v == 0 } }
-fn theme_set(dark: bool) {
-    unsafe {
-        let v: u32 = if dark { 0 } else { 1 };
-        for k in [w!("AppsUseLightTheme"), w!("SystemUsesLightTheme")] { let _ = RegSetKeyValueW(HKEY_CURRENT_USER, THEME, k, REG_DWORD.0, Some(&v as *const _ as *const _), 4); }
-        std::thread::spawn(|| { let s = wide("ImmersiveColorSet"); SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(s.as_ptr() as isize), SMTO_ABORTIFHUNG, 300, None); });
-    }
+
+/// Voice typing, video downloads and background removal are gone since 3.7: give back the space their tools took
+/// (whisper, yt-dlp, FFmpeg, the ISNet model and ONNX Runtime all lived in %LOCALAPPDATA%\\Capsule\\tools).
+fn voice_leftovers() {
+    let d = std::path::PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or(".".into())).join(NAME).join("tools");
+    std::thread::spawn(move || { let _ = std::fs::remove_dir_all(&d); for f in ["dl.log", "bg.log"] { let _ = std::fs::remove_file(d.with_file_name(f)); } });
 }
 
 extern "system" fn view_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { match m { WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize), WM_PAINT => { let _ = ValidateRect(Some(h), None); LRESULT(0) } _ => DefWindowProcW(h, m, w, l) } } }
@@ -818,9 +710,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         let local = |u: &Ui, p: (i32, i32)| ((p.0 + u.rect.0 - u.vx) as f32 / u.scale, (p.1 + u.rect.1) as f32 / u.scale);
         match m {
             WM_WAKE => {}
-            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), 13 => u.dgrab_step(), 14 => u.cheat_show(), 15 => u.voice_go(), _ => u.tick_modal() } }
-            keys::WM_HOLD if w.0 >> 4 == keys::CHEAT => u.cheat_key(w.0 & 15 == 1),
-            keys::WM_HOLD if w.0 >> 4 == keys::VOICE => u.voice_key(w.0 & 15),
+            WM_TIMER => { match w.0 { 7 => u.grab_step(), 9 => u.probe_tick(), _ => u.tick_modal() } }
             stash::WM_PROBE => u.probe_ok(),
             WM_MOUSEMOVE => {
                 if !u.track { u.track = true; let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 }; let _ = TrackMouseEvent(&mut t); u.app.mouse_in(true); }
@@ -852,7 +742,6 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if w.0 & 0xffff != 0 { u.focused = true; } else if u.app.open && !u.modal && !u.app.keep && real(f) && f != h { #[cfg(feature = "diag")] diag("CLOSE activate"); u.app.set_open(false); u.dirty = true; }
             }
             keys::WM_ACT if w.0 == keys::TRANSLATE => u.grab_start(),
-            keys::WM_ACT if w.0 == keys::DOWNLOAD => u.dgrab_start(),
             keys::WM_CAUGHT => { u.app.key_caught(w.0 as u32); for (i, b) in u.app.cfg.keys.iter().enumerate() { keys::set(i, *b); } u.app.cfg.save(); u.dirty = true; }
             keys::WM_ACT | WM_SHOWUP => { u.app.hidden = false; let o = m == WM_SHOWUP || !u.app.open; u.app.set_open(o); u.acts(); u.dirty = true; }
             stash::WM_SHAKE => u.shake(),

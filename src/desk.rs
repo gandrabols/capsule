@@ -279,7 +279,7 @@ pub fn watch_free(w: WPARAM, l: LPARAM) { unsafe { let mut e = 0i32; let h = SHC
 /// Accepts files dropped on the island and puts references on the shelf.
 #[implement(IDropTarget)]
 pub struct Drop { pub on: Box<dyn Fn(DropEv)> }
-pub enum DropEv { Enter(i32, i32), Over(i32, i32), Leave, Files(Vec<String>), Pictures(bool) }
+pub enum DropEv { Enter(i32, i32), Over(i32, i32), Leave, Files(Vec<String>) }
 fn effect(e: *mut DROPEFFECT) { unsafe { let a = (*e).0; #[cfg(feature = "diag")] crate::diag(&format!("effect {a}")); *e = if a & 4 != 0 { DROPEFFECT_LINK } else { DROPEFFECT(a & 1) } } }
 pub fn files(d: &IDataObject) -> Vec<String> {
     unsafe {
@@ -297,10 +297,7 @@ pub fn files(d: &IDataObject) -> Vec<String> {
     }
 }
 impl IDropTarget_Impl for Drop_Impl {
-    fn DragEnter(&self, d: Ref<'_, IDataObject>, _k: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
-        // only pictures: the capsule also offers to take their background away
-        let f = d.as_ref().map(files).unwrap_or_default();
-        (self.on)(DropEv::Pictures(!f.is_empty() && f.len() <= 20 && f.iter().all(|p| crate::bg::is_image(p))));
+    fn DragEnter(&self, _d: Ref<'_, IDataObject>, _k: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
         (self.on)(DropEv::Enter(p.x, p.y)); effect(e); Ok(())
     }
     fn DragOver(&self, _k: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS, p: &POINTL, e: *mut DROPEFFECT) -> Result<()> { (self.on)(DropEv::Over(p.x, p.y)); effect(e); Ok(()) }

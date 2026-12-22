@@ -24,6 +24,8 @@ pub const WM_SHAKE: u32 = WM_APP + 7;
 pub const WM_BTNUP: u32 = WM_APP + 8;
 // window size in DIPs: the card plus room for its shadow
 const M: f32 = 22.;
+/// How often the box looks at what is behind it.
+const BACK: Duration = Duration::from_millis(1500);
 const CW: f32 = 264.;
 const CH: f32 = 290.;
 const WW: f32 = CW + 2. * M;
@@ -46,7 +48,7 @@ pub struct Stash {
     /// my devices nearby to send to: key, name, phone
     pub devs: Vec<(String, String, bool)>,
     pub shown: bool, show: (f32, f32), sh2: (f32, f32), pulse: (f32, f32), last_n: usize, fill: f32, pub pos: (i32, i32), pub over: bool, m: (f32, f32), inside: bool, down: Option<(Hit, (f32, f32))>, pub sel: Vec<String>, anchor: usize, band: Option<((f32, f32), Vec<String>)>,
-    scroll: f32, anim: HashMap<u64, f32>, back_at: Instant, pub hide_at: Option<Instant>, pub out: bool, pub self_drop: bool, pub tint: f32, pub plain: bool, t: f32,
+    scroll: f32, anim: HashMap<u64, f32>, back_at: Instant, back_sum: u64, back_new: bool, pub hide_at: Option<Instant>, pub out: bool, pub self_drop: bool, pub theme: usize, pub tint: f32, pub plain: bool, t: f32,
 }
 
 impl Stash {
@@ -58,13 +60,15 @@ impl Stash {
             let hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP, w!("OstrovStash"), w!("Контейнер"), WS_POPUP, 0, 0, 10, 10, None, None, Some(hi), None).unwrap_or_default();
             let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             Stash { hwnd, g: None, s: 1., items, icons: HashMap::new(), devs: vec![], shown: false, show: (0., 0.), sh2: (0., 0.), pulse: (0., 0.), last_n: 0, fill: 0., pos: pos.unwrap_or((-1, -1)), over: false, m: (0., 0.), inside: false, down: None, sel: vec![], anchor: 0, band: None,
-                scroll: 0., anim: HashMap::new(), back_at: Instant::now(), hide_at: None, out: false, self_drop: false, tint: 0.5, plain: false, t: 0. }
+                scroll: 0., anim: HashMap::new(), back_at: Instant::now(), back_sum: 0, back_new: false, hide_at: None, out: false, self_drop: false, theme: 0, tint: 0.5, plain: false, t: 0. }
         }
     }
     /// Shown, or still on screen while it closes (the window goes away only at the very end).
     pub fn animating(&self) -> bool { self.shown || unsafe { IsWindowVisible(self.hwnd).as_bool() } }
     /// The picture behind it is old: time to look again.
-    pub fn stale(&self) -> bool { self.shown && !self.plain && self.back_at.elapsed() > Duration::from_millis(900) }
+    pub fn stale(&self) -> bool { self.shown && !self.plain && self.back_at.elapsed() > BACK }
+    /// Looks behind the box again; true when that changed and the box must be redrawn.
+    pub fn look(&mut self) -> bool { self.back_new = false; self.backdrop(); std::mem::take(&mut self.back_new) }
     /// Self-check: renders the box off screen.
     pub fn demo(&mut self, s: f32, bg: Option<&(u32, u32, Vec<u8>)>) -> Option<(u32, u32, Vec<u8>)> {
         let (w, h) = ((WW * s) as u32, (WH * s) as u32);
@@ -123,7 +127,9 @@ impl Stash {
                 let _ = BitBlt(mdc, 0, 0, w, h, Some(sdc), self.pos.0, self.pos.1, SRCCOPY | CAPTUREBLT);
                 let mut px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize).to_vec();
                 for a in px.iter_mut().skip(3).step_by(4) { *a = 255; }
-                if g.set_backdrop_pixels(w as u32, h as u32, &px).is_ok() { g.blur(); }
+                // the same picture as last time needs no new blur
+                let sum = px.chunks_exact(8).fold(0xcbf29ce484222325u64, |k, c| (k ^ u64::from_le_bytes(c.try_into().unwrap())).wrapping_mul(0x100000001b3)) ^ ((w as u64) << 32 | h as u64);
+                if (sum != self.back_sum || g.backdrop.is_none()) && g.set_backdrop_pixels(w as u32, h as u32, &px).is_ok() { g.blur(); self.back_sum = sum; self.back_new = true; }
                 SelectObject(mdc, old);
                 let _ = DeleteObject(bmp.into());
             }
@@ -269,7 +275,7 @@ impl Stash {
         let ft = if self.items.is_empty() { 0. } else { 1. };
         self.fill += (ft - self.fill) * (1. - (-dt * 16.).exp()); if (self.fill - ft).abs() < 0.003 { self.fill = ft; } else { busy = true; }
         if !self.shown && !busy { self.show = (0., 0.); unsafe { let _ = ShowWindow(self.hwnd, SW_HIDE); } #[cfg(feature = "diag")] crate::diag("stash hidden"); return false }
-        if self.shown && !self.plain && self.back_at.elapsed() > Duration::from_millis(900) && self.down.is_none() { self.backdrop(); }
+        if self.shown && !self.plain && self.back_at.elapsed() > BACK && self.down.is_none() { self.backdrop(); }
         // icons come from the same workers as the island's
         for p in self.items.clone() { if !self.icons.contains_key(&p) { self.icons.insert(p.clone(), None); if let Some(d) = desk { let _ = d.send(crate::desk::Cmd::Icon(p, (40. * self.s).ceil() as i32)); } } }
         let rc = self.card(); let o = self.show.0.clamp(0., 1.);
@@ -290,27 +296,32 @@ impl Stash {
         let has = g.backdrop.is_some();
         let dn = self.tint.clamp(0., 1.);
         let two = |a: f32, b: f32, c: f32| if dn < 0.5 { mix(a, b, dn * 2.) } else { mix(b, c, dn * 2. - 1.) };
-        let rad = (rc.h / 2.).min(26.).min(rc.w / 2.);
+        let th = &crate::themes::ALL[self.theme]; g.pal = th.pal; g.fonts_now = th.fonts; g.round = th.round;
+        let solid = th.bg.filter(|_| !th.glassy()); let pearl = th.pal.light && solid.is_none();
+        let tc = solid.map(|v| rgb(v)).unwrap_or(if pearl { Col(0.955, 0.95, 0.985, 1.) } else { Col(0.035, 0.038, 0.05, 1.) });
+        let has = has && solid.is_none();
+        let rad = (rc.h / 2.).min(th.rad.min(26.)).min(rc.w / 2.);
         let gl = Glass {
-            dens: [two(0.14, 1., 1.), two(0.64, 0.78, 0.9), if has { 1. } else { two(0.60, 0.88, 1.) }, 0.],
+            dens: [two(0.14, 1., 1.), two(0.64, 0.78, 0.9), if has || solid.is_some() || pearl { 1. } else { two(0.60, 0.88, 1.) }, 0.],
             win: [g.w as f32, g.h as f32, s, 0.],
             r0: [rc.cx() * s, rc.cy() * s, rc.w / 2. * s, rc.h / 2. * s],
             r1: [rad * s, 0., 0., 0.],
-            tint: [0.035, 0.038, 0.05, if has { two(0., 0.54, 0.97) } else { 0.82 }],
+            tint: [tc.0, tc.1, tc.2, if solid.is_some() { 1. } else if pearl { if has { two(0.80, 0.88, 0.98) } else { 0.98 } } else if has { two(0., 0.54, 0.97) } else { 0.82 }],
             accent: [0.39, 0.82, 1., 0.22 * over],
             p: [1., 34. * s, self.m.0 * s, self.m.1 * s],
-            q: [light, 10. * s, 1., if has { 1. } else { 0. }],
+            q: [if self.theme == 0 { light } else { 0. }, 10. * s, 1., if has { 1. } else { 0. }],
             quad: [0., 0., g.w as f32, g.h as f32],
             ..Default::default()
         };
         g.begin(&gl);
+        if solid.is_some() { let o = outline(rc, rad); g.poly(&o, tc, None); if !th.pal.light { g.poly_line(&outline(rc.inset(0.5), rad), white(0.14), 1.); } }
         let a = sm(0.45, 1., o);
         g.op = a;
         g.clip(rc);
         if items.is_empty() {
             let c = rc;
-            g.rline(c.inset(9.), 18., mix_c(white(0.16), BLUE.a(0.9), over), 1.5);
-            g.icon(icons::PACKAGE, c.cx(), c.y + 50., 28., mix_c(T2, BLUE, over), 1.8, false);
+            g.rline(c.inset(9.), 18., mix_c(g.map(white(0.16)), g.map(BLUE.a(0.9)), over), 1.5);
+            g.icon(icons::PACKAGE, c.cx(), c.y + 50., 28., mix_c(g.map(T2), g.map(BLUE), over), 1.8, false);
             g.text(if self.over { "Отпускай" } else { "Бросай сюда" }, r(c.x, c.y + 74., c.w, 22.), F::Semi, 15., T1, Al::C);
             g.text("заберёшь, когда понадобятся", r(c.x + 10., c.y + 98., c.w - 20., 18.), F::Reg, 11.5, T2, Al::C);
         } else {
@@ -320,7 +331,7 @@ impl Stash {
             let tw = g.width("Контейнер", F::Semi, 14.);
             g.text(&items.len().to_string(), r(c.x + 50. + tw, c.y + 10., 40., 28.), F::Med, 13., T3, Al::L);
             let x = self_close(c);
-            g.circle(x.cx(), x.cy(), 13., mix_c(white(0.10), rgb(0xFF453A), hcl));
+            g.circle(x.cx(), x.cy(), 13., mix_c(g.map(white(0.10)), g.map(rgb(0xFF453A)), hcl));
             g.icon(icons::X, x.cx(), x.cy(), 13., T1, 2., false);
             let gr = r(c.x + 10., c.y + 48., c.w - 20., c.h - 48. - 52. - dh);
             g.clip(gr);
@@ -346,7 +357,7 @@ impl Stash {
             let ns0 = items.iter().filter(|x| self.sel.contains(x)).count();
             for (i, (_, name, phone)) in devs.iter().take(3).enumerate() {
                 let b = dbtn[i]; let h = hdev[i];
-                g.rrect(b, 17., mix_c(BLUE.a(0.22), BLUE.a(0.9), h));
+                g.rrect(b, 17., BLUE.a(0.22 + 0.4 * h));
                 let ic = if *phone { icons::SMARTPHONE } else { icons::LAPTOP };
                 let short: String = name.split(" · ").next().unwrap_or(name).chars().take(18).collect();
                 let lw = g.width(&short, F::Med, 12.).min(b.w - 34.);
@@ -355,7 +366,7 @@ impl Stash {
             }
             if !devs.is_empty() { let t = if ns0 > 0 && ns0 < items.len() { format!("Отправить выбранные ({ns0}) на:") } else { "Отправить на:".to_string() }; g.text(&t, r(c.x + 14., dbtn[0].y - 18., c.w - 28., 15.), F::Reg, 11., T2, Al::L); }
             let b = r(c.x + 12., c.bottom() - 46., c.w - 24., 34.);
-            g.rrect(b, 17., mix_c(white(0.10), BLUE.a(0.85), hall));
+            g.rrect(b, 17., mix_c(g.map(white(0.10)), g.map(BLUE.a(0.45)), hall));
             let ns = items.iter().filter(|x| self.sel.contains(x)).count();
             let lbl = if items.len() == 1 { "Тяни, куда нужно".to_string() } else if ns > 0 && ns < items.len() { format!("Взять выбранные · {ns}") } else { format!("Взять все · {}", items.len()) };
             let lw = g.width(&lbl, F::Med, 12.5);
@@ -443,6 +454,10 @@ pub fn data(paths: &[String]) -> Result<IDataObject> {
 // ---------------------------------------------------------------- shake
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static TURN: AtomicIsize = AtomicIsize::new(30);
+/// The strip at the top of the screen that calls the island (left, right), and whether the pointer is in it.
+static ZONE: [std::sync::atomic::AtomicI32; 2] = [const { std::sync::atomic::AtomicI32::new(0) }; 2];
+static IN_ZONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn edge_zone(l: i32, r: i32) { ZONE[0].store(l, Relaxed); ZONE[1].store(r, Relaxed); }
 struct Sh { down: bool, last: i32, dir: i32, ext: i32, turns: Vec<Instant>, fired: bool, at: POINT }
 static mut SH: Sh = Sh { down: false, last: 0, dir: 0, ext: 0, turns: vec![], fired: false, at: POINT { x: 0, y: 0 } };
 pub static mut PRESS: POINT = POINT { x: 0, y: 0 };
@@ -455,6 +470,11 @@ extern "system" fn ll(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             let m = &*(l.0 as *const MSLLHOOKSTRUCT);
             let st = &mut *std::ptr::addr_of_mut!(SH);
             let post = |msg: u32, p: POINT| { let h = TARGET.load(Relaxed); if h != 0 { let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(p.x as u32 as usize), LPARAM(p.y as isize)); } };
+            if w.0 as u32 == WM_MOUSEMOVE {
+                // one message as the pointer comes to the top edge, not one per move
+                let at = m.pt.y <= 2 && m.pt.x > ZONE[0].load(Relaxed) && m.pt.x < ZONE[1].load(Relaxed);
+                if IN_ZONE.swap(at, Relaxed) != at && at { post(WM_WAKE, m.pt); }
+            }
             match w.0 as u32 {
                 WM_LBUTTONDOWN => { st.down = true; st.fired = false; st.turns.clear(); st.dir = 0; st.last = m.pt.x; st.ext = m.pt.x; st.at = m.pt; PRESS = m.pt; }
                 WM_LBUTTONUP => { if st.down { post(WM_BTNUP, m.pt); } st.down = false; }
