@@ -76,7 +76,7 @@ Grab some files, give the mouse a quick shake — a glass box appears right unde
 <p align="center"><img src="docs/img/container.png" alt="The file box" width="45%"></p>
 
 ### Shelf, timer, clipboard and more
-Drop folders on the island to keep them on the shelf. A two-ring timer, a to-do list, clipboard history, a calculator with buttons (or type: `200 + 15%`, `(2 + 3)^2 / 7`), and disk cleaning: one button clears old temporary files, crash dumps and graphics caches on the system drive — and the Recycle Bin, only if you tick it. Browsers are never touched, so you stay signed in everywhere.
+Drop folders on the island to keep them on the shelf. A timer in a glass ball — pull its liquid up or down to set the time, and it runs out as the time does — a to-do list, clipboard history, a calculator with buttons (or type: `200 + 15%`, `(2 + 3)^2 / 7`), and disk cleaning: one button clears old temporary files, crash dumps and graphics caches on the system drive — and the Recycle Bin, only if you tick it. Browsers are never touched, so you stay signed in everywhere.
 
 <p align="center"><img src="docs/img/tools.png" alt="Tools" width="100%"></p>
 

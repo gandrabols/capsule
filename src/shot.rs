@@ -9,7 +9,7 @@ pub fn run(a: &[String]) {
     let log = |m: String| { use std::io::Write; if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/log.txt")) { let _ = writeln!(f, "{m}"); } };
     let mut g = match Gfx::new(None, w, h, s) { Ok(g) => g, Err(e) => { log(format!("gfx: {e:?}")); return } };
     if let Ok((bw, bh, px)) = std::fs::read(&a[1]).map_err(|_| windows::core::Error::empty()).and_then(|b| media::decode(&b, 4000)) { if let Err(e) = g.set_backdrop_pixels(bw, bh, &px) { log(format!("bg {e:?}")); } }
-    let cfg = Cfg { lan_mine: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
+    let cfg = Cfg { lan_mine: vec![], keys: crate::keys::DEFAULTS, city: "Лион".into(), autohide: true, mouse: false, lang: true, visible: false, tint: 0.5, tasks: vec![("Позвонить в сервис".into(), false), ("Купить билеты на поезд".into(), false), ("Разобрать папку Загрузки".into(), true)], shelf: vec![], uses: Default::default(), timer_s: 25 * 60, hid_icons: false, dock: None, stash: vec![], stash_pos: None, shake: true, sounds: true, wave: true, notes: vec![("2026-12-18".into(), "Префектура, к 10:00, взять паспорт".into()), ("2026-12-18".into(), "Забрать посылку на почте".into()), ("2026-12-24".into(), "Купить подарки".into()), ("2026-12-30".into(), "Позвонить врачу".into())] };
     let mut cfg = cfg; if a.get(3).map(|x| x == "mk").unwrap_or(false) { cfg.autohide = false; }
     let mut p = App::new(g, cfg, Links { media: None, audio: None, sys: None, desk: None });
     p.now = Now { y: 2026, mo: 12, d: 17, wd: 3, h: 22, mi: 9 };
@@ -61,6 +61,56 @@ pub fn run(a: &[String]) {
     let acc = media::accent(&art);
     p.event(Ev::Art(1, Some((256, 256, art, acc))));
     p.media = Media { on: true, playing: true, title: "Ночной поезд на юг".into(), artist: "Тихий Берег".into(), app: "Spotify".into(), pos: 91., dur: 214., at: Some(std::time::Instant::now()), can_seek: true, can_next: true, can_prev: true, sessions: 2, art_id: 1 };
+    if a.get(3).map(|x| x.starts_with("wave")).unwrap_or(false) {
+        // stills of the wave between tabs; "wave:n" keeps every n-th frame of 60 a second
+        let step: usize = a[3].split(':').nth(1).and_then(|x| x.parse().ok()).unwrap_or(5);
+        p.timer_end_clear(); p.set_open(true); p.demo_settle(); p.demo_mouse(170., 40.); for _ in 0..30 { let _ = p.frame(0.03); }
+        let put = |p: &App, n: &str| if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/{n}_{w}x{h}.bgra"), b); };
+        put(&p, "w0_000");
+        for (k, t) in [Tab::Desk, Tab::Tools, Tab::Home].into_iter().enumerate() {
+            p.go(t); let mut i = 0;
+            loop { let _ = p.frame(1. / 60.); i += 1; if i % step == 0 { put(&p, &format!("w{}_{i:03}", k + 1)); } if p.wave.is_none() && i > 45 { break } }
+            for _ in 0..30 { let _ = p.frame(0.03); } put(&p, &format!("w{}_end", k + 1));
+        }
+        // tabs changed before the last wave has finished
+        for (k, (t, n)) in [(Tab::Desk, 9), (Tab::Friends, 7), (Tab::Set, 14), (Tab::Desk, 5), (Tab::Home, 12)].into_iter().enumerate() { p.go(t); for i in 0..n { let _ = p.frame(1. / 60.); if i + 1 == n || i == 0 { put(&p, &format!("x{k}_{i:02}")); } } }
+        for _ in 0..60 { let _ = p.frame(1. / 60.); } put(&p, "x_end");
+        // closed in the middle of a wave, then opened again
+        p.go(Tab::Tools); for _ in 0..12 { let _ = p.frame(1. / 60.); } p.set_open(false); for i in 0..40 { let _ = p.frame(1. / 60.); if i % 6 == 0 { put(&p, &format!("y_{i:02}")); } }
+        p.set_open(true); for i in 0..60 { let _ = p.frame(1. / 60.); if i % 8 == 0 { put(&p, &format!("z_{i:02}")); } } put(&p, "z_end");
+        // the wave switched off in settings
+        p.cfg.wave = false; p.go(Tab::Home); for i in 0..24 { let _ = p.frame(1. / 60.); if i % 3 == 0 { put(&p, &format!("n_{i:02}")); } }
+        log("wave ok".into()); return;
+    }
+    if a.get(3).map(|x| x == "gauges").unwrap_or(false) {
+        // the load of the system: calm, busy, on battery, on the way to a new level
+        p.set_open(true); p.go(Tab::Home); p.demo_settle();
+        let mut put = |p: &mut App, n: &str, k: usize| { for _ in 0..k { let _ = p.frame(1. / 60.); } if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/{n}_{w}x{h}.bgra"), b); } };
+        let st = |cpu, ram, disk, bat| Stats { cpu, ram, disk, down: 2.4e6, up: 180e3, bat, ..Default::default() };
+        p.stats = st(0.23, 0.64, 0.81, None); put(&mut p, "a", 90);
+        p.stats = st(1.0, 0.93, 0.5, Some((0.76, false))); for i in 0..5 { put(&mut p, &format!("b{i}"), 5); } put(&mut p, "c", 90);
+        p.stats = st(0.02, 0.36, 0.97, Some((0.14, false))); put(&mut p, "d", 120); p.stats.bat = Some((1.0, true)); put(&mut p, "e", 120);
+        log("gauges ok".into()); return;
+    }
+    if a.get(3).map(|x| x.starts_with("ball")).unwrap_or(false) {
+        // the timer: how it looks at several levels, running, paused, being poured
+        p.timer_end_clear(); p.clips = vec!["https://example.com/статья".into(), "Адрес: 12 rue de la Paix".into()]; p.demo_secs(600); p.set_open(true); p.go(Tab::Tools); p.demo_settle();
+        let only = a[3].split(':').nth(1).unwrap_or("").to_string();
+        let mut put = |p: &mut App, n: &str, k: usize| { if !only.is_empty() && !only.contains(&n[..1]) { return } for _ in 0..k { let _ = p.frame(1. / 60.); } if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/{n}_{w}x{h}.bgra"), b); } };
+        let c = (450. - 380. + 18. + 110., 60. + 8. + 86.);
+        for _ in 0..12 { let _ = p.frame(0.034); }
+        for (n, t) in [("a_10", 600), ("b_05", 300), ("c_25", 1500), ("d_45", 2700), ("e_60", 3600), ("f_85", 5100)] { p.demo_secs(t); p.demo_still(); put(&mut p, n, 8); }
+        p.demo_secs(1500);
+        for (n, t) in [("g_run", 1494.), ("h_half", 734.), ("i_low", 190.)] { p.demo_timer(t); p.demo_still(); put(&mut p, n, 8); }
+        p.demo_pause(); p.demo_still(); put(&mut p, "n_pause", 20);
+        // pulled by hand: up, sideways, let go
+        p.demo_secs(600); p.demo_still(); p.inp.inside = true; p.inp.m = (c.0 + 10., c.1 + 20.); put(&mut p, "j_1", 10);
+        p.inp.down = true; p.inp.press = true; p.inp.press_at = p.inp.m; put(&mut p, "k", 1);
+        for i in 0..14 { p.inp.m = (c.0 + 10. + 1.5 * i as f32, c.1 + 20. - 4. * i as f32); put(&mut p, &format!("k_{i:02}"), 1); }
+        p.inp.down = false; p.inp.release = true; for i in 0..12 { put(&mut p, &format!("l_{i:02}"), 6); }
+        p.inp.inside = false; p.demo_start(); for i in 0..16 { put(&mut p, &format!("m_{i:02}"), 5); }
+        log("ball ok".into()); return;
+    }
     if a.get(3).map(|x| x == "film").unwrap_or(false) {
         // a short film of the capsule moving: frames cropped to the top of the screen
         p.timer_end_clear();
@@ -157,7 +207,7 @@ pub fn run(a: &[String]) {
         for i in 0..14 { let _ = p.frame(1. / 60.); let _ = p.frame(1. / 60.); if let Ok(b) = p.g.readback() { let _ = std::fs::write(format!("{dir}/n{i:02}_drop_{w}x{h}.bgra"), b); } }
         log("motion ok".into());
     }
-    p.demo_search("фр"); save(&mut p, "search");
+    p.set_open(true); p.demo_settle(); p.demo_search("фр"); save(&mut p, "search");
     p.demo_search(""); p.media = Media::default(); p.weather = Weather::default(); p.cfg.city.clear(); p.clips.clear(); p.cfg.tasks.clear(); p.go(Tab::Home); save(&mut p, "home_empty");
     let _ = icons::X;
     // the container

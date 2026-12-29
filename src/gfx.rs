@@ -49,7 +49,37 @@ pub struct Glass {
     pub accent: [f32; 4], pub p: [f32; 4], pub q: [f32; 4], pub quad: [f32; 4], pub dens: [f32; 4],
     pub bump: [[f32; 4]; 12], pub nb: [f32; 4],
     pub mo: [f32; 4], pub mo2: [f32; 4], pub mo3: [f32; 4],
+    pub lay: [f32; 4], pub wv: [f32; 4], pub wv2: [f32; 4], pub wv3: [f32; 4],
 }
+
+/// A card, a button or a field cut from its own piece of glass; `lens` ones are clear drops that lie on top of everything.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PaneCb { quad: [f32; 4], r0: [f32; 4], k: [f32; 4], c: [f32; 4], clip: [f32; 4], e: [f32; 4] }
+/// What a pane is: a card or a button under what is written on it, a clear drop over it, a ball with liquid around it.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind { Pane = 3, Drop = 4, Ball = 7 }
+/// The liquid in a glass ball: how full it is (0..1), how its surface leans, how high its ripples are and where they are now, a pointer over it.
+#[derive(Clone, Copy, Default)]
+pub struct Liquid { pub fill: f32, pub lean: f32, pub stir: f32, pub phase: f32, pub hover: f32, pub glow: f32 }
+/// The inside of the ball against its outside, and how high a full one is filled.
+pub const BALL: f32 = 0.945;
+pub const BRIM: f32 = 0.84;
+/// How much the ball is seen from above: the cosine of it.
+pub const BALL_COS: f32 = 0.956;
+/// How much the pieces of glass stand out from the panel they lie on: their light, shadow and fill.
+const SOFT: f32 = 0.7;
+/// How a pane is cut: bevel and bending in DIPs, shadow, rim, raised (+1) or carved in (-1), glare.
+#[derive(Clone, Copy)]
+pub struct Cut { pub bevel: f32, pub bend: f32, pub shadow: f32, pub rim: f32, pub up: f32, pub glare: f32 }
+pub const CARD: Cut = Cut { bevel: 15., bend: 20., shadow: 0.20, rim: 0.85, up: 1., glare: 0.045 };
+pub const KEY: Cut = Cut { bevel: 9., bend: 12., shadow: 0.16, rim: 0.80, up: 1., glare: 0.05 };
+pub const WELL: Cut = Cut { bevel: 7., bend: 8., shadow: 0., rim: 0.62, up: -1., glare: 0. };
+pub const DROP: Cut = Cut { bevel: 9., bend: 9., shadow: 0.26, rim: 0.85, up: 1., glare: 0.05 };
+
+/// The textures the open panel is put together from.
+struct Layer { bmp: ID2D1Bitmap1, tex: ID3D11Texture2D, rtv: ID3D11RenderTargetView, srv: ID3D11ShaderResourceView }
+struct Layers { draw: Layer, now: Layer, old: Layer, spare: Layer }
 
 type LKey = (u64, F, u32, u32, u32, Al, bool);
 
@@ -78,9 +108,13 @@ pub struct Gfx {
     frame: u64,
     pub op: f32,
     tf: Matrix3x2,
-    sh: [Option<ID3D11PixelShader>; 3],
-    vs: [Option<ID3D11VertexShader>; 2],
-    cb: ID3D11Buffer,
+    sh: [Option<ID3D11PixelShader>; 8],
+    vs: [Option<ID3D11VertexShader>; 3],
+    cb: ID3D11Buffer, cbk: ID3D11Buffer,
+    layers: Option<Layers>, glass: Glass,
+    /// the panel is being drawn in layers: panes are real glass
+    pub layered: bool,
+    panes: std::cell::RefCell<Vec<(PaneCb, Kind)>>, clips: std::cell::RefCell<Vec<[f32; 4]>>,
     samp: ID3D11SamplerState,
     ras: ID3D11RasterizerState,
     blend: Option<ID3D11BlendState>,
@@ -181,10 +215,16 @@ impl Gfx {
             let (fonts, loader) = match load_fonts(&dw) { Ok((a, b)) => (Some(a), Some(b)), Err(_) => (None, None) };
             let vs = |b: &[u8]| -> Result<Option<ID3D11VertexShader>> { let mut o = None; dev.CreateVertexShader(b, None, Some(&mut o))?; Ok(o) };
             let ps = |b: &[u8]| -> Result<Option<ID3D11PixelShader>> { let mut o = None; dev.CreatePixelShader(b, None, Some(&mut o))?; Ok(o) };
-            let vs = [vs(include_bytes!("../assets/vs_full.cso"))?, vs(include_bytes!("../assets/vs_quad.cso"))?];
-            let sh = [ps(include_bytes!("../assets/ps_down.cso"))?, ps(include_bytes!("../assets/ps_up.cso"))?, ps(include_bytes!("../assets/ps_glass.cso"))?];
+            // while a shader is being worked on, it is read from a folder instead of being built in
+            #[cfg(feature = "diag")] let ball = std::env::var("CAP_BALL").ok().and_then(|f| std::fs::read(f).ok()).unwrap_or(include_bytes!("../assets/ps_ball.cso").to_vec());
+            #[cfg(not(feature = "diag"))] let ball = include_bytes!("../assets/ps_ball.cso");
+            let vs = [vs(include_bytes!("../assets/vs_full.cso"))?, vs(include_bytes!("../assets/vs_quad.cso"))?, vs(include_bytes!("../assets/vs_pane.cso"))?];
+            let sh = [ps(include_bytes!("../assets/ps_down.cso"))?, ps(include_bytes!("../assets/ps_up.cso"))?, ps(include_bytes!("../assets/ps_glass.cso"))?,
+                ps(include_bytes!("../assets/ps_pane.cso"))?, ps(include_bytes!("../assets/ps_lens.cso"))?, ps(include_bytes!("../assets/ps_copy.cso"))?, ps(include_bytes!("../assets/ps_mix.cso"))?, ps(&ball[..])?];
             let bd = D3D11_BUFFER_DESC { ByteWidth: std::mem::size_of::<Glass>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
             let mut cb = None; dev.CreateBuffer(&bd, None, Some(&mut cb))?;
+            let bd = D3D11_BUFFER_DESC { ByteWidth: std::mem::size_of::<PaneCb>() as u32, Usage: D3D11_USAGE_DEFAULT, BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32, ..Default::default() };
+            let mut cbk = None; dev.CreateBuffer(&bd, None, Some(&mut cbk))?;
             let sd = D3D11_SAMPLER_DESC { Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR, AddressU: D3D11_TEXTURE_ADDRESS_CLAMP, AddressV: D3D11_TEXTURE_ADDRESS_CLAMP, AddressW: D3D11_TEXTURE_ADDRESS_CLAMP, MaxLOD: f32::MAX, ComparisonFunc: D3D11_COMPARISON_NEVER, ..Default::default() };
             let mut samp = None; dev.CreateSamplerState(&sd, Some(&mut samp))?;
             let rd = D3D11_RASTERIZER_DESC { FillMode: D3D11_FILL_SOLID, CullMode: D3D11_CULL_NONE, DepthClipEnable: true.into(), ..Default::default() };
@@ -197,7 +237,7 @@ impl Gfx {
             Ok(Gfx {
                 down: (1..=5).map(|i| pass(&dev, w >> i, h >> i)).collect::<Result<_>>()?, up: (2..=4).map(|i| pass(&dev, w >> i, h >> i)).collect::<Result<_>>()?, light: pass(&dev, w / 2, h / 2)?,
                 dev, ctx, w, h, s, swap, wait, _dcomp: dcomp, tex, rtv: rtv.unwrap(), d2f, dc, target, brush, round, dw, fonts, _loader: loader, fmts: HashMap::new(), layouts: HashMap::new(),
-                geoms: HashMap::new(), frame: 0, op: 1., tf: Matrix3x2::identity(), sh, vs, cb: cb.unwrap(), samp: samp.unwrap(), ras: ras.unwrap(), blend, backdrop: None,
+                geoms: HashMap::new(), frame: 0, op: 1., tf: Matrix3x2::identity(), sh, vs, cb: cb.unwrap(), cbk: cbk.unwrap(), layers: None, glass: Glass::default(), layered: false, panes: Default::default(), clips: Default::default(), samp: samp.unwrap(), ras: ras.unwrap(), blend, backdrop: None,
             })
         }
     }
@@ -220,8 +260,8 @@ impl Gfx {
         c.RSSetState(&self.ras);
         c.OMSetBlendState(None, None, 0xffffffff);
         c.PSSetSamplers(0, Some(&[Some(self.samp.clone())]));
-        c.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
-        c.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone())]));
+        c.VSSetConstantBuffers(0, Some(&[Some(self.cb.clone()), Some(self.cbk.clone())]));
+        c.PSSetConstantBuffers(0, Some(&[Some(self.cb.clone()), Some(self.cbk.clone())]));
         c.GSSetShader(None, None);
     }
     /// Re-blur what is behind the island.
@@ -242,11 +282,11 @@ impl Gfx {
     pub fn begin(&mut self, g: &Glass) { self.begin_n(g, &[]) }
     /// The island plus more glass shapes (the dock, a popup above it), drawn over each other.
     pub fn begin_n(&mut self, g: &Glass, more: &[Glass]) {
-        self.frame += 1;
+        self.frame += 1; self.layered = false; self.panes.borrow_mut().clear(); self.clips.borrow_mut().clear();
         unsafe {
             let c = &self.ctx;
             self.states();
-            c.PSSetShaderResources(0, Some(&[None, None]));
+            c.PSSetShaderResources(0, Some(&[None, None, None, None]));
             c.OMSetRenderTargets(Some(&[Some(self.rtv.clone())]), None);
             c.ClearRenderTargetView(&self.rtv, &[0., 0., 0., 0.]);
             c.UpdateSubresource(&self.cb, 0, None, g as *const _ as *const _, 0, 0);
@@ -269,9 +309,139 @@ impl Gfx {
         }
         if self.frame % 256 == 0 { let f = self.frame; self.layouts.retain(|_, v| v.1 + 256 > f); }
     }
+    unsafe fn layer(&self) -> Result<Layer> {
+        let d = D3D11_TEXTURE2D_DESC { Width: self.w, Height: self.h, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_DEFAULT, BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32, ..Default::default() };
+        let (mut t, mut rtv, mut srv) = (None, None, None);
+        self.dev.CreateTexture2D(&d, None, Some(&mut t))?; let tex = t.unwrap();
+        self.dev.CreateRenderTargetView(&tex, None, Some(&mut rtv))?; self.dev.CreateShaderResourceView(&tex, None, Some(&mut srv))?;
+        let bp = D2D1_BITMAP_PROPERTIES1 { pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96.,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, colorContext: std::mem::ManuallyDrop::new(None) };
+        let surf: IDXGISurface = tex.cast()?; let bmp = self.dc.CreateBitmapFromDxgiSurface(&surf, Some(&bp))?;
+        Ok(Layer { bmp, tex, rtv: rtv.unwrap(), srv: srv.unwrap() })
+    }
+    /// The open panel: what lies on the glass is drawn into its own texture first, so the glass can bend it and the panes under it are real.
+    pub fn begin_layers(&mut self, g: &Glass) {
+        if self.layers.is_none() {
+            let l = unsafe { (|| -> Result<Layers> { Ok(Layers { draw: self.layer()?, now: self.layer()?, old: self.layer()?, spare: self.layer()? }) })() };
+            match l { Ok(l) => self.layers = Some(l), Err(_) => return self.begin(g) }
+        }
+        self.frame += 1; self.layered = true; self.glass = *g; self.glass.lay[0] = 1.;
+        self.panes.borrow_mut().clear(); self.clips.borrow_mut().clear();
+        unsafe {
+            self.dc.SetTarget(&self.layers.as_ref().unwrap().draw.bmp);
+            self.dc.BeginDraw(); self.dc.SetTransform(&Matrix3x2::identity()); self.dc.Clear(Some(&D2D1_COLOR_F::default()));
+        }
+        self.xf(1., 0., 0., 0., 0.); self.op = 1.;
+        if self.frame % 256 == 0 { let f = self.frame; self.layouts.retain(|_, v| v.1 + 256 > f); }
+    }
+    /// Keep what the last frame showed as the old side of a wave. `mid`: a wave was still running, the new one starts on top of it.
+    pub fn keep(&mut self, mid: bool) -> bool {
+        if !self.layered { return false }
+        let Some(l) = &mut self.layers else { return false };
+        if !mid { std::mem::swap(&mut l.now, &mut l.old); return true }
+        if self.glass.lay[1] < 0.5 { return true } // the wave has not shown a frame yet: the old side is still right
+        let g = self.glass;
+        let l = self.layers.as_ref().unwrap();
+        unsafe {
+            self.states(); let c = &self.ctx;
+            c.UpdateSubresource(&self.cb, 0, None, &g as *const _ as *const _, 0, 0);
+            self.whole(&l.spare, 6, [None, None, Some(l.now.srv.clone()), Some(l.old.srv.clone())], true);
+            c.OMSetRenderTargets(None, None);
+        }
+        let l = self.layers.as_mut().unwrap(); std::mem::swap(&mut l.spare, &mut l.old); true
+    }
+    /// Let go of the textures of the open panel: the pill has no use for them.
+    pub fn drop_layers(&mut self) { if self.layers.is_some() && !self.layered { self.layers = None; } }
+    unsafe fn target(&self, rtv: &ID3D11RenderTargetView, clear: bool) {
+        let c = &self.ctx;
+        c.PSSetShaderResources(0, Some(&[None, None, None, None]));
+        c.OMSetRenderTargets(Some(&[Some(rtv.clone())]), None);
+        if clear { c.ClearRenderTargetView(rtv, &[0., 0., 0., 0.]); }
+        c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0., TopLeftY: 0., Width: self.w as f32, Height: self.h as f32, MinDepth: 0., MaxDepth: 1. }]));
+    }
+    unsafe fn whole(&self, to: &Layer, ps: usize, tex: [Option<ID3D11ShaderResourceView>; 4], clear: bool) {
+        self.target(&to.rtv, clear); let c = &self.ctx;
+        c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c.VSSetShader(self.vs[0].as_ref(), None); c.PSSetShader(self.sh[ps].as_ref(), None);
+        c.PSSetShaderResources(0, Some(&tex)); c.Draw(3, 0);
+    }
+    /// Panes, then what was drawn, then the drops; and all of it into the glass.
+    unsafe fn compose(&self) {
+        let Some(l) = &self.layers else { return };
+        let c = &self.ctx; self.states();
+        let g = &self.glass; c.UpdateSubresource(&self.cb, 0, None, g as *const _ as *const _, 0, 0);
+        let back = [Some(self.light.srv.clone()), Some(self.up[0].srv.clone())];
+        let panes = self.panes.borrow();
+        let put = |over: bool, under: Option<ID3D11ShaderResourceView>| {
+            c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            c.VSSetShader(self.vs[2].as_ref(), None);
+            c.PSSetShaderResources(0, Some(&[back[0].clone(), back[1].clone(), under, None]));
+            let mut now = 0;
+            for p in panes.iter().filter(|p| (p.1 != Kind::Pane) == over) {
+                if now != p.1 as usize { now = p.1 as usize; c.PSSetShader(self.sh[now].as_ref(), None); }
+                c.UpdateSubresource(&self.cbk, 0, None, &p.0 as *const _ as *const _, 0, 0); c.Draw(4, 0);
+            }
+        };
+        self.target(&l.now.rtv, true);
+        c.OMSetBlendState(self.blend.as_ref(), None, 0xffffffff);
+        put(false, None);
+        self.whole(&l.now, 5, [None, None, Some(l.draw.srv.clone()), None], false);
+        if panes.iter().any(|p| p.1 != Kind::Pane) {
+            c.OMSetRenderTargets(None, None);
+            c.CopyResource(&l.spare.tex, &l.now.tex);
+            self.target(&l.now.rtv, false);
+            put(true, Some(l.spare.srv.clone()));
+        }
+        c.OMSetBlendState(None, None, 0xffffffff);
+        self.target(&self.rtv, true);
+        c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        c.VSSetShader(self.vs[1].as_ref(), None); c.PSSetShader(self.sh[2].as_ref(), None);
+        c.PSSetShaderResources(0, Some(&[back[0].clone(), back[1].clone(), Some(l.now.srv.clone()), Some(l.old.srv.clone())]));
+        c.Draw(4, 0);
+        c.PSSetShaderResources(0, Some(&[None, None, None, None]));
+        c.OMSetRenderTargets(None, None);
+    }
+    fn pane(&self, a: R, rad: f32, c: Col, k: Cut, kind: Kind) {
+        if self.op < 0.004 || a.w < 1. || a.h < 1. { return }
+        let (m, s) = (self.tf.M11, self.s);
+        let (x, y, w, h) = (a.x * m + self.tf.M31, a.y * m + self.tf.M32, a.w * m, a.h * m);
+        let rad = (rad * m).min(w / 2.).min(h / 2.); let pad = 22. * s;
+        let clip = self.clips.borrow().last().copied().unwrap_or([0., 0., self.w as f32, self.h as f32]);
+        let q = [(x - pad).max(clip[0]), (y - pad).max(clip[1]), (x + w + pad).min(clip[2]), (y + h + pad).min(clip[3])];
+        if q[2] <= q[0] || q[3] <= q[1] { return }
+        self.panes.borrow_mut().push((PaneCb { quad: q, r0: [x + w / 2., y + h / 2., w / 2., h / 2.], k: [rad, (k.bevel * s).min(h * 0.46).min(w * 0.46), k.bend * s, self.op.min(1.)],
+            // a colour that says something (a green switch, the orange "start") keeps its strength
+            c: [c.0, c.1, c.2, if c.3 < 0.5 { c.3 * SOFT } else { c.3 }], clip, e: [k.shadow * SOFT, k.rim * SOFT, k.up, k.glare * SOFT] }, kind));
+    }
+    /// A raised or carved piece of glass. Off the layered panel (the pill, the box) it is a plain shape.
+    pub fn glass(&self, a: R, rad: f32, c: Col, k: Cut) {
+        if self.layered { self.pane(a, rad, c, k, Kind::Pane) } else { self.rrect(a, rad, c) }
+    }
+    /// A round piece of glass.
+    pub fn orb(&self, x: f32, y: f32, rad: f32, c: Col, k: Cut) { if self.layered { self.pane(r(x - rad, y - rad, rad * 2., rad * 2.), rad, c, k, Kind::Pane) } else { self.circle(x, y, rad, c) } }
+    /// A clear drop over what is already drawn: it bends what is under it.
+    pub fn drop(&self, a: R, rad: f32, c: Col, k: Cut) {
+        if self.layered { self.pane(a, rad, c, k, Kind::Drop) } else { self.rrect(a, rad, c) }
+    }
+    /// A ball of glass with liquid in it. What is already drawn in the middle of it stands inside: the liquid colours it and bends it.
+    pub fn ball(&self, x: f32, y: f32, rad: f32, c: Col, q: Liquid) {
+        if self.op < 0.004 { return }
+        if !self.layered { // no glass to be had: a plain disc, full to its level
+            let y0 = y + rad - 2. * rad * q.fill; self.circle(x, y, rad, white(0.10));
+            unsafe { self.dc.PushAxisAlignedClip(&r(x - rad, y0, rad * 2., rad * 2.).f(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE); } self.circle(x, y, rad, c.a(0.5)); unsafe { self.dc.PopAxisAlignedClip(); }
+            return
+        }
+        let (m, s) = (self.tf.M11, self.s); let (x, y, rad) = (x * m + self.tf.M31, y * m + self.tf.M32, rad * m); let pad = rad + 30. * s;
+        let clip = self.clips.borrow().last().copied().unwrap_or([0., 0., self.w as f32, self.h as f32]);
+        let b = [(x - pad).max(clip[0]), (y - pad).max(clip[1]), (x + pad).min(clip[2]), (y + pad).min(clip[3])];
+        if b[2] <= b[0] || b[3] <= b[1] { return }
+        self.panes.borrow_mut().push((PaneCb { quad: b, r0: [x, y, rad, rad], k: [BALL, q.fill * (1. + BRIM) - 1., q.phase, self.op.min(1.)], c: [c.0, c.1, c.2, c.3], clip, e: [q.lean, q.stir, q.hover, q.glow] }, Kind::Ball));
+    }
     pub fn end(&mut self) -> Result<()> {
         unsafe {
             self.dc.EndDraw(None, None)?;
+            if self.layered { self.compose(); }
             if let Some(s) = &self.swap { s.Present(1, DXGI_PRESENT(0)).ok()?; }
         }
         Ok(())
@@ -282,8 +452,12 @@ impl Gfx {
         self.tf = Matrix3x2 { M11: k * s, M12: 0., M21: 0., M22: k * s, M31: (cx - cx * k + dx) * s, M32: (cy - cy * k + dy) * s };
         unsafe { self.dc.SetTransform(&self.tf) };
     }
-    pub fn clip(&self, a: R) { unsafe { self.dc.PushAxisAlignedClip(&a.f(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) } }
-    pub fn unclip(&self) { unsafe { self.dc.PopAxisAlignedClip() } }
+    pub fn clip(&self, a: R) {
+        let (m, t) = (self.tf.M11, self.tf); let mut q = [a.x * m + t.M31, a.y * m + t.M32, a.right() * m + t.M31, a.bottom() * m + t.M32];
+        let mut c = self.clips.borrow_mut(); if let Some(l) = c.last() { q = [q[0].max(l[0]), q[1].max(l[1]), q[2].min(l[2]), q[3].min(l[3])]; } c.push(q); drop(c);
+        unsafe { self.dc.PushAxisAlignedClip(&a.f(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
+    }
+    pub fn unclip(&self) { self.clips.borrow_mut().pop(); unsafe { self.dc.PopAxisAlignedClip() } }
     fn br(&self, c: Col) -> &ID2D1SolidColorBrush { unsafe { self.brush.SetColor(&c.f(self.op)) }; &self.brush }
     pub fn rect(&self, a: R, c: Col) { unsafe { self.dc.FillRectangle(&a.f(), self.br(c)) } }
     pub fn rrect(&self, a: R, rad: f32, c: Col) {

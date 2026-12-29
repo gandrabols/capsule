@@ -309,7 +309,7 @@ impl Stash {
             quad: [0., 0., g.w as f32, g.h as f32],
             ..Default::default()
         };
-        g.begin(&gl);
+        g.begin_layers(&gl);
         let a = sm(0.45, 1., o);
         g.op = a;
         g.clip(rc);
@@ -336,12 +336,12 @@ impl Stash {
                 if t.bottom() < gr.y || t.y > gr.bottom() { continue }
                 let h = hov[i.min(63)];
                 let on = self.sel.contains(p);
-                if on { g.rrect(t.inset(3.), 14., BLUE.a(0.20 + 0.06 * h)); g.rline(t.inset(3.), 14., BLUE.a(0.75), 1.3); } else { g.rrect(t.inset(3.), 14., white(0.09 * h)); }
+                if on { g.glass(t.inset(3.), 14., BLUE.a(0.20 + 0.06 * h), KEY); g.rline(t.inset(3.), 14., BLUE.a(0.75), 1.3); } else { g.rrect(t.inset(3.), 14., white(0.09 * h)); }
                 let k = 40. * (1. + 0.06 * h);
                 let cy = t.y + 30.;
                 match self.icons.get(p).cloned().flatten() {
                     Some(b) => g.image(&b, r(t.cx() - k / 2., cy - k / 2., k, k), 0., false, 1.),
-                    None => { g.rrect(r(t.cx() - k / 2., cy - k / 2., k, k), 11., white(0.08)); g.icon(icons::FILE_TEXT, t.cx(), cy, 18., T2, 1.7, false); }
+                    None => { g.glass(r(t.cx() - k / 2., cy - k / 2., k, k), 11., white(0.08), KEY); g.icon(icons::FILE_TEXT, t.cx(), cy, 18., T2, 1.7, false); }
                 }
                 let n = p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(p);
                 g.text2(n, r(t.x + 5., t.y + 54., t.w - 10., 30.), F::Reg, 11., T1, Al::C, true);
@@ -352,7 +352,7 @@ impl Stash {
             let ns0 = items.iter().filter(|x| self.sel.contains(x)).count();
             for (i, (_, name, phone)) in devs.iter().take(3).enumerate() {
                 let b = dbtn[i]; let h = hdev[i];
-                g.rrect(b, 17., BLUE.a(0.22 + 0.4 * h));
+                g.glass(b, 17., BLUE.a(0.22 + 0.4 * h), KEY);
                 let ic = if *phone { icons::SMARTPHONE } else { icons::LAPTOP };
                 let short: String = name.split(" · ").next().unwrap_or(name).chars().take(18).collect();
                 let lw = g.width(&short, F::Med, 12.).min(b.w - 34.);
@@ -361,7 +361,7 @@ impl Stash {
             }
             if !devs.is_empty() { let t = if ns0 > 0 && ns0 < items.len() { format!("Отправить выбранные ({ns0}) на:") } else { "Отправить на:".to_string() }; g.text(&t, r(c.x + 14., dbtn[0].y - 18., c.w - 28., 15.), F::Reg, 11., T2, Al::L); }
             let b = r(c.x + 12., c.bottom() - 46., c.w - 24., 34.);
-            g.rrect(b, 17., mix_c(white(0.10), BLUE.a(0.45), hall));
+            g.glass(b, 17., mix_c(white(0.10), BLUE.a(0.45), hall), KEY);
             let ns = items.iter().filter(|x| self.sel.contains(x)).count();
             let lbl = if items.len() == 1 { "Тяни, куда нужно".to_string() } else if ns > 0 && ns < items.len() { format!("Взять выбранные · {ns}") } else { format!("Взять все · {}", items.len()) };
             let lw = g.width(&lbl, F::Med, 12.5);

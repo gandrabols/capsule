@@ -11,6 +11,7 @@ pub const WW: f32 = 900.;
 pub const WH: f32 = 580.;
 pub const TOP: f32 = 8.;
 
+static MINUS: Icon = &[0., 5., 12., 1., 19., 12.];
 static PLAY: Icon = &[0., 7.5, 5., 1., 18.5, 12., 1., 7.5, 19., 3.];
 static NEXT: Icon = &[0., 3.5, 6.5, 1., 11.5, 12., 1., 3.5, 17.5, 3., 0., 12.5, 6.5, 1., 20.5, 12., 1., 12.5, 17.5, 3.];
 static PREV: Icon = &[0., 20.5, 6.5, 1., 12.5, 12., 1., 20.5, 17.5, 3., 0., 11.5, 6.5, 1., 3.5, 12., 1., 11.5, 17.5, 3.];
@@ -25,6 +26,21 @@ impl Spring {
         for _ in 0..n { let a = self.w * self.w * (self.t - self.v) - 2. * self.z * self.w * self.d; self.d += a * h; self.v += self.d * h; }
         if (self.v - self.t).abs() < eps && self.d.abs() < eps * 12. { self.v = self.t; self.d = 0.; false } else { true }
     }
+}
+/// The wave of liquid glass that takes one tab away and brings the next: how far it is, which way, where it leads.
+pub struct Wave { t: f32, dir: f32, y: f32 }
+const WAVE: f32 = 0.62;
+/// The timer's ball: how full it is (0..1), how its liquid leans, how much it is stirred, where its ripples are,
+/// the hand on its level (the shift between the two), the last frame it was seen in, part of a turn of the wheel, a time not saved yet.
+struct Ball { lv: Spring, lean: Spring, stir: f32, phase: f32, grab: Option<f32>, last: (f32, f32), seen: u64, roll: f32, unsaved: bool }
+impl Default for Ball { fn default() -> Self { Ball { lv: Spring::new(0., 0.6, 1.), lean: Spring::new(0., 0.86, 0.30), stir: 0., phase: 0., grab: None, last: (0., 0.), seen: 0, roll: 0., unsaved: false } } }
+impl Ball {
+    /// The level that stands for a time while it is being set: an hour fills the ball, short times get more room.
+    fn level(secs: f32) -> f32 { (secs / 3600.).clamp(0., 1.).sqrt() }
+    /// The step of a time: finer when it is short.
+    fn step(secs: i32) -> i32 { if secs < 60 { 10 } else if secs < 300 { 30 } else if secs < 3600 { 60 } else { 300 } }
+    /// The next time up or down.
+    fn next(secs: i32, up: bool) -> i32 { if up { let k = Self::step(secs); (secs / k + 1) * k } else { let k = Self::step(secs - 1); (secs - 1).div_euclid(k) * k } }
 }
 /// The capsule's body language, on top of its size and place: a pose that springs back (squash, hop, sway),
 /// a shiver for errors, ripples on its surface, the inside lagging a little behind the glass.
@@ -86,7 +102,7 @@ pub struct In { pub m: (f32, f32), pub inside: bool, pub down: bool, pub press: 
 
 struct Hit { over: bool, h: f32, p: f32, click: bool, held: bool }
 
-pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 2], pub sounds: bool, pub lan_mine: Vec<(String, String)> }
+pub struct Cfg { pub city: String, pub autohide: bool, pub mouse: bool, pub lang: bool, pub visible: bool, pub tint: f32, pub tasks: Vec<(String, bool)>, pub shelf: Vec<String>, pub uses: HashMap<String, u32>, pub timer_s: u32, pub hid_icons: bool, pub notes: Vec<(String, String)>, pub dock: Option<Vec<(String, String)>>, pub stash: Vec<String>, pub stash_pos: Option<(i32, i32)>, pub shake: bool, pub keys: [u32; 2], pub sounds: bool, pub wave: bool, pub lan_mine: Vec<(String, String)> }
 impl Cfg {
     fn path() -> std::path::PathBuf { std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or(".".into())).join(crate::NAME).join("config.json") }
     /// settings from earlier versions, when the program was called Fuckin Island or Ostrov
@@ -107,7 +123,7 @@ impl Cfg {
             timer_s: v["timer_s"].as_u64().map(|x| x as u32).unwrap_or(v["timer"].as_u64().unwrap_or(25) as u32 * 60), hid_icons: b("hid_icons", false),
             dock: v["dock"].as_array().map(|a| a.iter().filter_map(|t| Some((t["n"].as_str()?.into(), t["p"].as_str()?.into()))).collect()),
             stash: v["stash"].as_array().map(|a| a.iter().filter_map(|t| t.as_str().map(String::from)).collect()).unwrap_or_default(),
-            stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true),
+            stash_pos: v["stash_pos"].as_array().and_then(|a| Some((a.first()?.as_i64()? as i32, a.get(1)?.as_i64()? as i32))), shake: b("shake", true), sounds: b("sounds", true), wave: b("wave", true),
             keys: { let mut k = crate::keys::DEFAULTS; if let Some(a) = v["keys"].as_array() { for (i, x) in a.iter().take(2).enumerate() { if let Some(x) = x.as_u64() { k[i] = x as u32; } } } k },
             lan_mine: v["lan_mine"].as_array().map(|a| a.iter().filter_map(|t| Some((t["k"].as_str()?.into(), t["a"].as_str().unwrap_or("").into()))).collect()).unwrap_or_default(),
             notes: v["notes"].as_array().map(|a| a.iter().filter_map(|t| Some((t["d"].as_str()?.into(), t["t"].as_str()?.into()))).collect()).unwrap_or_default(),
@@ -118,7 +134,7 @@ impl Cfg {
             "tasks": self.tasks.iter().map(|t| serde_json::json!({"t": t.0, "d": t.1})).collect::<Vec<_>>(), "shelf": self.shelf, "uses": self.uses, "timer_s": self.timer_s, "hid_icons": self.hid_icons,
             "dock": self.dock.as_ref().map(|d| d.iter().map(|t| serde_json::json!({"n": t.0, "p": t.1})).collect::<Vec<_>>()),
             "notes": self.notes.iter().map(|t| serde_json::json!({"d": t.0, "t": t.1})).collect::<Vec<_>>(),
-            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds,
+            "stash": self.stash, "stash_pos": self.stash_pos.map(|p| vec![p.0, p.1]), "shake": self.shake, "keys": self.keys, "sounds": self.sounds, "wave": self.wave,
             "lan_mine": self.lan_mine.iter().map(|t| serde_json::json!({"k": t.0, "a": t.1})).collect::<Vec<_>>()});
         let p = Self::path();
         let _ = std::fs::create_dir_all(p.parent().unwrap());
@@ -149,15 +165,17 @@ fn maxlen(f: Focus) -> usize { match f { Focus::Tr => 5000, Focus::Code => 400, 
 pub struct App {
     pub g: Gfx, pub cfg: Cfg, pub l: Links, pub inp: In, pub acts: Vec<Act>,
     pub open: bool, pub tab: Tab, dir: f32,
+    /// changing tabs: the running wave, the edges of the drop in the header, a change that waits for the end of the frame
+    pub wave: Option<Wave>, tabs: (Spring, Spring), drawing: bool, go_next: Option<Tab>, go_focus: Option<Focus>,
     w: Spring, h: Spring, y: Spring, ot: Spring, tt: Spring, pk: Spring, bub: Spring, tst: Spring, drop_t: Spring, mo: Motion,
-    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, dial: Option<(u8, f32, f32)>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, lan: Vec<crate::lan::Dev>, fr_mode: u8, pub lan_alias: String, catching: Option<usize>, saved_lbl: &'static str,
+    pub hidden: bool, pub reveal: bool, pub keep: bool, day: Option<(i32, u32, u32)>, note_in: String, note_scroll: usize, note_shown: i32, no_click: bool, ball: Ball, rep: Option<(u64, Instant, u32)>, soon: Option<Instant>, dock_drag: Option<String>, shelf_drag: Option<String>, grid: (R, f32, f32), dock_rect: R, dock_off: f32, tab_rects: [R; 6], pub dropping: bool, me: String, friends: Vec<(String, String)>, fr_code: Option<String>, name_in: String, code_in: String, naming: bool, pub asks: Vec<Ask>, fr_send: Vec<String>, p2p_on: bool, poke_t: f32, fr_rm: Option<String>, ed: Ed, msg_in: String, fr_msg: Option<String>, chat: HashMap<String, Vec<Line>>, fr_rows: Vec<(String, R)>, lan: Vec<crate::lan::Dev>, fr_mode: u8, pub lan_alias: String, catching: Option<usize>, saved_lbl: &'static str,
     hover_since: Option<Instant>, peek: bool, job_info: bool,
     pub toast: Option<(Toast, Instant)>, toast_last: Toast,
     anim: HashMap<u64, (f32, f32, u64)>, active: u64, dragged: bool, frame: u64, dt: f32, busy: bool, live: bool, clip: Option<R>, pub cursor: u8,
     scroll: (f32, f32), cat: Option<Cat>, sel: usize, pub search: String, pub focus: Focus, task_in: String, calc_in: String, calc_done: bool, junk: Option<crate::clean::Junk>, junk_at: Option<Instant>, junk_busy: u8, junk_bin: bool, junk_freed: Option<u64>, city_in: String,
     pub media: Media, art: Option<ID2D1Bitmap1>, art_px: Option<(u32, u32, Vec<u8>)>, acc: [f32; 3], acc_v: [f32; 3], seek: Option<f32>, peak: f32, bars: [f32; 5], t: f32,
     pub audio: Audio, vol_drag: Option<f32>,
-    pub stats: Stats, pub weather: Weather, pub desk: Vec<Item>, pub apps: Vec<Item>, icons: HashMap<String, Option<ID2D1Bitmap1>>,
+    pub stats: Stats, levels: [(f32, bool); 4], pub weather: Weather, pub desk: Vec<Item>, pub apps: Vec<Item>, icons: HashMap<String, Option<ID2D1Bitmap1>>,
     pub now: Now, cal_off: i32, pub clips: Vec<String>,
     timer_end: Option<Instant>, timer_left: f32, timer_total: f32,
     pub tr: Option<Tr>, tr_in: String, tr_id: u64,
@@ -237,13 +255,14 @@ impl App {
         let m = cfg.timer_s as f32 / 60.;
         App {
             g, l, inp: In::default(), acts: vec![], open: false, tab: Tab::Home, dir: 1.,
+            wave: None, tabs: (Spring::new(0., 0.3, 0.9), Spring::new(0., 0.3, 0.9)), drawing: false, go_next: None, go_focus: None,
             w: Spring::new(120., 0.4, 0.8), h: Spring::new(36., 0.4, 0.8), y: Spring::new(-60., 0.5, 0.8), ot: Spring::new(0., 0.4, 1.), tt: Spring::new(1., 0.35, 1.),
             pk: Spring::new(0., 0.35, 1.), bub: Spring::new(0., 0.45, 0.75), tst: Spring::new(0., 0.35, 1.), drop_t: Spring::new(0., 0.35, 1.), mo: Motion::default(),
-            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, dial: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), catching: None, saved_lbl: "Скачано", hover_since: None, peek: false, job_info: false, toast: None, toast_last: Toast::Volume,
+            hidden: false, reveal: false, keep: false, day: None, note_in: String::new(), note_scroll: 0, note_shown: 0, no_click: false, ball: Ball::default(), rep: None, soon: None, dock_drag: None, shelf_drag: None, grid: (r(0., 0., 0., 0.), 1., 1.), dock_rect: r(0., 0., 0., 0.), dock_off: 0., tab_rects: [r(0., 0., 0., 0.); 6], dropping: false, me: String::new(), friends: vec![], fr_code: None, name_in: String::new(), code_in: String::new(), naming: false, asks: vec![], fr_send: vec![], p2p_on: false, poke_t: 0., fr_rm: None, ed: Ed::default(), msg_in: String::new(), fr_msg: None, chat: HashMap::new(), fr_rows: vec![], lan: vec![], fr_mode: 0, lan_alias: String::new(), catching: None, saved_lbl: "Скачано", hover_since: None, peek: false, job_info: false, toast: None, toast_last: Toast::Volume,
             anim: HashMap::new(), active: 0, dragged: false, frame: 0, dt: 0., busy: true, live: false, clip: None, cursor: 0,
             scroll: (0., 0.), cat: None, sel: 0, search: String::new(), focus: Focus::Search, task_in: String::new(), calc_in: String::new(), calc_done: false, junk: None, junk_at: None, junk_busy: 0, junk_bin: false, junk_freed: None, city_in: cfg.city.clone(),
             media: Media::default(), art: None, art_px: None, acc: [0.8, 0.85, 1.], acc_v: [0.8, 0.85, 1.], seek: None, peak: 0., bars: [0.; 5], t: 0.,
-            audio: Audio::default(), vol_drag: None, stats: Stats::default(), weather: Weather::default(), desk: vec![], apps: vec![], icons: HashMap::new(),
+            audio: Audio::default(), vol_drag: None, stats: Stats::default(), levels: [(0., false); 4], weather: Weather::default(), desk: vec![], apps: vec![], icons: HashMap::new(),
             now: Now::default(), cal_off: 0, clips: vec![], timer_end: None, timer_left: m * 60., timer_total: m * 60., tr: None, tr_in: String::new(), tr_id: 0, jobs: vec![], upd: None, upd_st: 0, upd_p: 0., upd_err: String::new(), upd_told: String::new(), tour: None,
             autostart: false, icons_on: true, dark: true, results: vec![], back_dirty: true, cfg,
         }
@@ -279,7 +298,9 @@ impl App {
             Ev::Peak(p) => { let still = p < 0.002 && self.peak < 0.002 && self.bars.iter().all(|b| *b < 0.02); self.peak = p; !still && self.meter() }
             Ev::Stats(s) => {
                 if let (Some(a), Some(b)) = (s.bat, self.stats.bat) { if a.1 != b.1 { self.toast(Toast::Battery(a.1), 2.6); } else if !a.1 && a.0 <= 0.15 && b.0 > 0.15 { self.toast(Toast::Battery(false), 4.); } }
-                self.stats = s; self.open
+                // redrawn only when something that is on screen has changed
+                let k = |s: &Stats| { let p = |v: f32| (v * 100.).round() as i32; (p(s.cpu), p(s.ram), p(s.disk), (s.disk_free * 10.) as i64, speed(s.down), speed(s.up), s.bat.map(|b| (p(b.0), b.1))) };
+                let (a, b) = (k(&s), k(&self.stats)); self.stats = s; self.open && match self.tab { Tab::Home => a != b, Tab::Tools => a.3 != b.3, _ => false }
             }
             Ev::Weather(w) => { if w.ok || !self.weather.ok || w.err.contains("найден") { self.weather = w; } true }
             Ev::Desk(v) => {
@@ -345,11 +366,20 @@ impl App {
     }
     pub fn go(&mut self, t: Tab) {
         if t == self.tab && self.search.is_empty() { return }
+        // while a frame is being drawn the change waits for its end, so the old tab stays whole for the wave
+        if self.drawing { self.go_next = Some(t); self.busy = true; return }
         self.dir = if (t as i32) > (self.tab as i32) { 1. } else { -1. };
         self.day = None; self.note_in.clear();
         self.tab = t; self.search.clear(); self.focus = Focus::Search; self.scroll = (0., 0.); self.sel = 0;
         if t == Tab::Friends { self.p2p_up(); if self.naming { self.focus = Focus::Name; } }
+        // the drop in the header: the edge in front is the quick one
+        let (q, l) = ((0.21, 0.92), (0.36, 0.94)); let (a, b) = if self.dir > 0. { (l, q) } else { (q, l) };
+        let (x, y) = (self.tabs.0.t, self.tabs.1.t); self.tabs.0.set(x, a.0, a.1); self.tabs.1.set(y, b.0, b.1);
         self.tt = Spring::new(0., 0.28, 1.); self.tt.t = 1.;
+        if self.cfg.wave && self.open && self.ot.v > 0.6 && self.g.keep(self.wave.is_some()) {
+            let y = if self.inp.inside { self.inp.m.1 } else { self.y.v + 31. };
+            self.wave = Some(Wave { t: 0., dir: self.dir, y }); self.tt.v = 1.;
+        }
         let (w, h) = self.target(); self.w.set(w, 0.32, 0.76); self.h.set(h, 0.36, 0.70);
         self.busy = true;
     }
@@ -360,7 +390,7 @@ impl App {
     fn target(&self) -> (f32, f32) {
         if self.open {
             if let Some(t) = &self.tr { return (640., t.h) }
-            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Tools => (760., 424.), Tab::Set => (760., 485.), Tab::Friends => (760., if self.fr_msg.is_some() { 500. } else { 422. }), _ => (760., 372.) } };
+            return if !self.search.is_empty() { (760., 470.) } else { match self.tab { Tab::Desk => (760., 488.), Tab::Shelf => (760., (self.shelf_rows() as f32 * 94. + 126.).clamp(314., 502.)), Tab::Tools => (760., 424.), Tab::Set => (760., 505.), Tab::Friends => (760., if self.fr_msg.is_some() { 500. } else { 422. }), _ => (760., 372.) } };
         }
         if self.dropping { return ([0., 0., 430., 600.][self.zones().len()], 104.) }
         if !self.asks.is_empty() && !self.toast_on() { return (if self.asks[0].kind == 2 { 540. } else { 460. }, 44.) }
@@ -387,6 +417,8 @@ impl App {
     /// Should be out of sight right now: a full-screen app is running, or nobody called for the island.
     pub fn tucked(&self) -> bool { !self.open && (self.hidden || (self.cfg.autohide && !self.reveal && !self.toast_on() && !self.dropping && self.jobs.is_empty() && self.asks.is_empty())) }
     pub fn fully_hidden(&self) -> bool { self.tucked() && self.y.v < -self.h.v - 20. }
+    /// A slow motion asked for its next frame, and this long is left until it.
+    pub fn soon(&self) -> Option<u32> { self.soon.filter(|_| self.open).map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u32) }
     pub fn next_wake(&self) -> u32 {
         // while it is out and may have to go back, the pointer is followed; tucked away, the mouse hook does the waking
         let mut ms = if self.cfg.autohide && self.reveal && !self.open && !self.hidden { 60. } else { 250. };
@@ -409,7 +441,7 @@ impl App {
         }
         if let Some((_, u)) = &self.toast { if *u <= Instant::now() { self.toast = None; ch = true; } }
         if let Some(e) = self.timer_end {
-            if Instant::now() >= e { self.timer_end = None; self.timer_left = self.timer_total; self.toast(Toast::TimerDone, 60.); if self.open { self.set_open(false); self.toast(Toast::TimerDone, 60.); } self.acts.push(Act::Beep); }
+            if Instant::now() >= e { self.timer_end = None; self.timer_total = self.cfg.timer_s as f32; self.timer_left = self.timer_total; self.toast(Toast::TimerDone, 60.); if self.open { self.set_open(false); self.toast(Toast::TimerDone, 60.); } self.acts.push(Act::Beep); }
             ch = true;
         }
         if self.open && self.media.playing { ch = true; }
@@ -724,7 +756,7 @@ impl App {
             self.g.text(&sub, r(row.x + 44., row.y + 21., tw, 15.), F::Reg, 11., T3, Al::L);
             if !self.fr_send.is_empty() { if h.click { act = Some((d.key.clone(), 9)); } continue }
             let sb = r(row.right() - 38., row.cy() - 14., 28., 28.); let hs = self.hit(id("lanst", i), sb);
-            self.g.circle(sb.cx(), sb.cy(), 14., if d.mine { gold.a(0.18 + 0.12 * hs.h) } else { white(0.05 + 0.1 * hs.h) });
+            self.g.orb(sb.cx(), sb.cy(), 14., if d.mine { gold.a(0.18 + 0.12 * hs.h) } else { white(0.05 + 0.1 * hs.h) }, KEY);
             self.g.icon(icons::STAR, sb.cx(), sb.cy(), 14., if d.mine { gold } else { T2.a(0.6 + 0.4 * hs.h) }, 1.8, false);
             if hs.click { act = Some((d.key.clone(), if d.mine { 0 } else { 1 })); }
             if hs.over { let t = if d.mine { "Убрать из моих" } else { "Моё — без вопросов, и в контейнере" }; self.g.text(t, r(row.x + 44., row.y + 21., tw, 15.), F::Reg, 11., blue, Al::L); }
@@ -769,8 +801,8 @@ impl App {
         self.g.text(&lead, r(tx + ww + 8., rc.y, (right - tx - ww - 8.).max(0.), rc.h), F::Reg, 12.5, T2, Al::L);
         let (yx, nx) = (rc.right() - 62., rc.right() - 24.);
         let m = self.inp.m; let over = |x: f32| self.inp.inside && (m.0 - x).abs() < 16. && (m.1 - cy).abs() < 16.;
-        self.g.circle(yx, cy, 14., rgb(0x34C759).a(if over(yx) { 0.42 } else { 0.24 })); self.g.icon(icons::CHECK, yx, cy, 15., rgb(0x34C759), 2.4, false);
-        self.g.circle(nx, cy, 14., white(if over(nx) { 0.22 } else { 0.12 })); self.g.icon(icons::X, nx, cy, 14., T1, 2.2, false);
+        self.g.orb(yx, cy, 14., rgb(0x34C759).a(if over(yx) { 0.42 } else { 0.24 }), KEY); self.g.icon(icons::CHECK, yx, cy, 15., rgb(0x34C759), 2.4, false);
+        self.g.orb(nx, cy, 14., white(if over(nx) { 0.22 } else { 0.12 }), KEY); self.g.icon(icons::X, nx, cy, 14., T1, 2.2, false);
         if self.asks.len() > 1 { self.g.text(&format!("+{}", self.asks.len() - 1), r(rc.right() - 130., rc.y, 30., rc.h), F::Med, 11.5, T2, Al::R); }
     }
     /// A round avatar: the first letter on a colour of its own for each name.
@@ -778,7 +810,7 @@ impl App {
         let h = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
         let cols = [0x64D2FF, 0xFF9F0A, 0x30D158, 0xBF5AF2, 0xFF375F, 0xFFD60A, 0x5E5CE6, 0x66D4CF];
         let c = rgb(cols[(h % 8) as usize]);
-        self.g.circle(cx, cy, rad, c.a(0.85));
+        self.g.orb(cx, cy, rad, c.a(0.85), KEY);
         let l: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
         self.g.text(&l, r(cx - rad, cy - rad, rad * 2., rad * 2.), F::Semi, rad * 0.95, rgb(0x15161A), Al::C);
     }
@@ -791,7 +823,7 @@ impl App {
             self.g.text("Как тебя называть?", r(l.x + 72., l.y + 10., 280., 20.), F::Med, 12.5, T2, Al::L);
             self.input("nm", r(l.x + 72., l.y + 30., 220., 32.), Focus::Name, "Имя для друзей", None);
             let ok = r(l.x + 298., l.y + 30., 60., 32.); let h = self.hit(id("nmok", 0), ok);
-            self.g.rrect(ok, 16., blue.a(0.25 + 0.15 * h.h)); self.g.text("Готово", ok, F::Med, 12.5, T1, Al::C);
+            self.g.glass(ok, 16., blue.a(0.25 + 0.15 * h.h), KEY); self.g.text("Готово", ok, F::Med, 12.5, T1, Al::C);
             if h.click { self.name_done(); }
             if self.focus != Focus::Name && !self.naming { self.naming = false; }
         } else {
@@ -806,12 +838,12 @@ impl App {
         self.g.text("Пригласить друга", r(l.x + 18., y, 300., 20.), F::Semi, 13.5, T1, Al::L);
         self.g.text("Код живёт 10 минут — отправь его другу.", r(l.x + 18., y + 20., 340., 34.), F::Reg, 12., T2, Al::L);
         let bt = r(l.x + 18., y + 58., 150., 34.); let h = self.hit(id("inv", 0), bt);
-        self.g.rrect(bt, 17., blue.a(0.25 + 0.15 * h.h)); self.g.icon(icons::USER_PLUS, bt.x + 22., bt.cy(), 15., T1, 1.8, false);
+        self.g.glass(bt, 17., blue.a(0.25 + 0.15 * h.h), KEY); self.g.icon(icons::USER_PLUS, bt.x + 22., bt.cy(), 15., T1, 1.8, false);
         self.g.text(if self.fr_code.is_some() { "Новый код" } else { "Создать код" }, r(bt.x + 38., bt.y, bt.w - 44., bt.h), F::Med, 13., T1, Al::L);
         if h.click { self.p2p_up(); self.acts.push(Act::P2p(crate::p2p::Cmd::Invite)); }
         if let Some(c) = self.fr_code.clone() {
             let cb = r(bt.right() + 10., bt.y, l.right() - bt.right() - 28., 34.); let h = self.hit(id("cpy", 0), cb);
-            self.g.rrect(cb, 17., white(0.10 + 0.06 * h.h)); self.g.icon(icons::COPY, cb.x + 20., cb.cy(), 14., T1, 1.8, false);
+            self.g.glass(cb, 17., white(0.10 + 0.06 * h.h), KEY); self.g.icon(icons::COPY, cb.x + 20., cb.cy(), 14., T1, 1.8, false);
             self.g.text("Скопировать ещё раз", r(cb.x + 34., cb.y, cb.w - 40., cb.h), F::Med, 12.5, T1, Al::L);
             if h.click { self.acts.push(Act::Copy(c.clone())); self.toast(Toast::Info(icons::COPY, "Код скопирован".into()), 2.); }
             let short: String = c.chars().take(46).collect();
@@ -821,7 +853,7 @@ impl App {
         self.g.text("Есть код от друга?", r(l.x + 18., y, 300., 20.), F::Semi, 13.5, T1, Al::L);
         self.input("code", r(l.x + 18., y + 28., 250., 34.), Focus::Code, "Вставь код CAPSULE-…", None);
         let ad = r(l.x + 276., y + 28., 78., 34.); let h = self.hit(id("join", 0), ad);
-        self.g.rrect(ad, 17., blue.a(0.25 + 0.15 * h.h)); self.g.text("Добавить", ad, F::Med, 12.5, T1, Al::C);
+        self.g.glass(ad, 17., blue.a(0.25 + 0.15 * h.h), KEY); self.g.text("Добавить", ad, F::Med, 12.5, T1, Al::C);
         if h.click { self.code_go(); }
         self.g.text("Ctrl + V — вставить. Друг увидит запрос и примет его.", r(l.x + 18., y + 68., 340., 18.), F::Reg, 11.5, T3, Al::L);
         // friends
@@ -833,14 +865,14 @@ impl App {
             let w = self.g.width(t, F::Semi, 13.5) + 26.;
             let px = r(rt.x + 10. + k as f32 * if !self.asks.is_empty() { 112. } else { 92. }, rt.y + 10., w, 28.); let h = self.hit(id("frm", k), px);
             let on = self.fr_mode as usize == k;
-            self.g.rrect(px, 14., white(if on { 0.14 } else { 0.04 * h.h }));
+            self.pop(px, 14., 0.11, if on { 1. } else { h.h * 0.5 });
             self.g.text(t, px, F::Semi, 13.5, if on { T1 } else { T2 }, Al::C);
             if h.click && !on { self.fr_mode = k as u8; self.fr_msg = None; if k == 1 { self.acts.push(Act::Lan(crate::lan::Cmd::Scan)); } }
         }
         if self.fr_mode == 0 && n > 0 { self.g.text(&format!("{n}"), r(rt.right() - 60., rt.y + 12., 42., 24.), F::Med, 13., T2, Al::R); }
         if self.fr_mode == 1 {
             let rb = r(rt.right() - 40., rt.y + 10., 28., 28.); let h = self.hit(id("lanre", 0), rb);
-            self.g.circle(rb.cx(), rb.cy(), 13., white(0.04 + 0.1 * h.h)); self.g.icon(icons::ROTATE_CCW, rb.cx(), rb.cy(), 13., T2, 1.8, false);
+            self.g.orb(rb.cx(), rb.cy(), 13., white(0.04 + 0.1 * h.h), KEY); self.g.icon(icons::ROTATE_CCW, rb.cx(), rb.cy(), 13., T2, 1.8, false);
             if h.click { self.acts.push(Act::Lan(crate::lan::Cmd::Scan)); }
         }
         let mut y0 = rt.y + 46.;
@@ -849,7 +881,7 @@ impl App {
             let t = if self.fr_send.len() > 1 { format!("Кому отправить {f0} и ещё {}?", self.fr_send.len() - 1) } else { format!("Кому отправить {f0}?") };
             self.g.text(&t, r(rt.x + 18., y0 - 2., rt.w - 64., 24.), F::Semi, 13., blue, Al::L);
             let xb = r(rt.right() - 40., y0 - 4., 28., 28.); let h = self.hit(id("frx", 0), xb);
-            self.g.circle(xb.cx(), xb.cy(), 13., white(0.10 + 0.1 * h.h)); self.g.icon(icons::X, xb.cx(), xb.cy(), 13., T1, 2., false);
+            self.g.orb(xb.cx(), xb.cy(), 13., white(0.10 + 0.1 * h.h), KEY); self.g.icon(icons::X, xb.cx(), xb.cy(), 13., T1, 2., false);
             if h.click { self.fr_send.clear(); }
             y0 += 30.;
         }
@@ -869,9 +901,9 @@ impl App {
                 let nb = r(row.right() - 36., row.cy() - 13., 26., 26.);
                 let hy = self.hit(id("asky", ai), yb);
                 let hn = self.hit(id("askn", ai), nb);
-                self.g.circle(yb.cx(), yb.cy(), 12.5, rgb(0x34C759).a(0.24 + 0.18 * hy.h));
+                self.g.orb(yb.cx(), yb.cy(), 12.5, rgb(0x34C759).a(0.24 + 0.18 * hy.h), KEY);
                 self.g.icon(icons::CHECK, yb.cx(), yb.cy(), 13., rgb(0x34C759), 2.3, false);
-                self.g.circle(nb.cx(), nb.cy(), 12.5, white(0.10 + 0.10 * hn.h));
+                self.g.orb(nb.cx(), nb.cy(), 12.5, white(0.10 + 0.10 * hn.h), KEY);
                 self.g.icon(icons::X, nb.cx(), nb.cy(), 12., T1, 2.1, false);
                 if hy.click { ans = Some((ai, true)); }
                 else if hn.click { ans = Some((ai, false)); }
@@ -914,7 +946,7 @@ impl App {
             if chat {
                 self.g.text(&name, r(row.x + 44., row.y, row.w - 90., 40.), F::Med, 13.5, T1, Al::L);
                 let xb = r(row.right() - 36., top.cy() - 14., 28., 28.); let hx = self.hit(id("chx", i), xb);
-                self.g.circle(xb.cx(), xb.cy(), 13., white(0.06 + 0.1 * hx.h)); self.g.icon(icons::X, xb.cx(), xb.cy(), 12., T1, 2., false);
+                self.g.orb(xb.cx(), xb.cy(), 13., white(0.06 + 0.1 * hx.h), KEY); self.g.icon(icons::X, xb.cx(), xb.cy(), 12., T1, 2., false);
                 if hx.click { self.fr_msg = None; self.msg_in.clear(); self.focus = Focus::Search; }
                 let mut ly = row.y + 40.;
                 if lh.is_empty() { }
@@ -923,7 +955,7 @@ impl App {
                     let bw = (self.g.width(&l.text, F::Reg, 12.5) + 22.).min(tw);
                     let bx = if l.mine { row.right() - 12. - bw } else { row.x + 12. };
                     let b = r(bx, ly + 2., bw, h - 6.);
-                    self.g.rrect(b, 11., if l.mine { blue.a(if l.ok { 0.30 } else { 0.16 }) } else { white(0.10) });
+                    self.g.glass(b, 11., if l.mine { blue.a(if l.ok { 0.30 } else { 0.16 }) } else { white(0.10) }, KEY);
                     self.g.text2(&l.text, r(b.x + 11., b.y + 2., b.w - 18., b.h), F::Reg, 12.5, T1, Al::L, true);
                     ly += h;
                 }
@@ -931,7 +963,7 @@ impl App {
                 self.input("msg", inp, Focus::Msg, &format!("Сообщение для {name}"), None);
                 let sb = r(row.right() - 42., row.bottom() - 40., 34., 34.); let hs = self.hit(id("snd", i), sb);
                 let can = !self.msg_in.trim().is_empty();
-                self.g.circle(sb.cx(), sb.cy(), 17., if can { blue.a(0.35 + 0.2 * hs.h) } else { white(0.08) });
+                self.g.orb(sb.cx(), sb.cy(), 17., if can { blue.a(0.35 + 0.2 * hs.h) } else { white(0.08) }, KEY);
                 self.g.icon(icons::SEND, sb.cx() - 1., sb.cy() + 1., 15., if can { T1 } else { T3 }, 1.9, false);
                 if hs.click { self.msg_send(); self.focus = Focus::Msg; }
                 continue
@@ -940,20 +972,20 @@ impl App {
             if self.fr_rm.as_deref() == Some(fid.as_str()) {
                 // removing asks once more, right in the row
                 let yb = r(row.right() - 168., top.cy() - 14., 92., 28.); let hy = self.hit(id("rmy", i), yb);
-                self.g.rrect(yb, 14., rgb(0xFF453A).a(0.25 + 0.2 * hy.h)); self.g.text("Удалить", yb, F::Med, 12., rgb(0xFF6961), Al::C);
+                self.g.glass(yb, 14., rgb(0xFF453A).a(0.25 + 0.2 * hy.h), KEY); self.g.text("Удалить", yb, F::Med, 12., rgb(0xFF6961), Al::C);
                 let nb = r(row.right() - 70., top.cy() - 14., 62., 28.); let hn = self.hit(id("rmn", i), nb);
-                self.g.rrect(nb, 14., white(0.08 + 0.08 * hn.h)); self.g.text("Нет", nb, F::Med, 12., T1, Al::C);
+                self.g.glass(nb, 14., white(0.08 + 0.08 * hn.h), KEY); self.g.text("Нет", nb, F::Med, 12., T1, Al::C);
                 if hy.click { act = Some((i, 8)); self.fr_rm = None; } if hn.click { self.fr_rm = None; }
                 continue
             }
             // write a message, then the four quick reactions, then remove
             let mb = r(row.right() - 202., top.cy() - 14., 28., 28.); let hm = self.hit(id("msgb", i), mb);
             let unread = self.chat.get(&fid).and_then(|v| v.last()).map(|l| !l.mine).unwrap_or(false);
-            self.g.circle(mb.cx(), mb.cy(), 14., blue.a(0.14 + 0.2 * hm.h)); self.g.icon(icons::MESSAGE_CIRCLE, mb.cx(), mb.cy(), 14., if unread { blue } else { T1.a(0.7 + 0.3 * hm.h) }, 1.8, false);
+            self.g.orb(mb.cx(), mb.cy(), 14., blue.a(0.14 + 0.2 * hm.h), KEY); self.g.icon(icons::MESSAGE_CIRCLE, mb.cx(), mb.cy(), 14., if unread { blue } else { T1.a(0.7 + 0.3 * hm.h) }, 1.8, false);
             if hm.click || (h.click && h.over && self.inp.m.0 < mb.x) { self.chat_open(fid.clone()); }
             for (k, ic) in kinds.iter().enumerate() {
                 let c = r(row.right() - 168. + k as f32 * 34., top.cy() - 14., 28., 28.); let hk = self.hit(id("pk", i * 8 + k), c);
-                self.g.circle(c.cx(), c.cy(), 14., white(0.06 + 0.12 * hk.h)); self.g.icon(*ic, c.cx(), c.cy(), 14., T1.a(0.6 + 0.4 * hk.h), 1.8, false);
+                self.g.orb(c.cx(), c.cy(), 14., white(0.06 + 0.12 * hk.h), KEY); self.g.icon(*ic, c.cx(), c.cy(), 14., T1.a(0.6 + 0.4 * hk.h), 1.8, false);
                 if hk.click { act = Some((i, k as u8)); }
             }
             let d = r(row.right() - 30., top.cy() - 14., 28., 28.); let hd = self.hit(id("frd", i), d);
@@ -1091,16 +1123,19 @@ impl App {
         let p = self.ease(k ^ 0x55aa, if held && over { 1. } else { 0. }, 26.);
         Hit { over, h, p, click, held }
     }
-    fn tile(&self, a: R) { self.g.rrect(a, 22., white(0.075)); self.g.rline(a, 22., white(0.06), 1.); }
+    /// A pane that is there only as far as `k`: hovered rows, picked things.
+    fn pop(&mut self, a: R, rad: f32, c: f32, k: f32) { if k > 0.01 { let o = self.g.op; self.g.op = o * k.min(1.); self.g.glass(a, rad, white(c), KEY); self.g.op = o; } }
+    /// A card: its own piece of glass, a little thicker than the panel.
+    fn tile(&self, a: R) { self.g.glass(a, 22., white(0.062), CARD); }
     fn rbtn(&mut self, n: &str, i: usize, ic: Icon, cx: f32, cy: f32, rad: f32, sz: f32, c: Col) -> bool {
         let h = self.hit(id(n, i), r(cx - rad, cy - rad, rad * 2., rad * 2.));
-        self.g.circle(cx, cy, rad * (1. - 0.06 * h.p), white(0.14 * h.h));
+        if h.h > 0.01 { let q = rad * (1. - 0.06 * h.p); let o = self.g.op; self.g.op = o * h.h; self.g.glass(r(cx - q, cy - q, q * 2., q * 2.), q, white(0.13), KEY); self.g.op = o; }
         self.g.icon(ic, cx, cy, sz * (1. - 0.1 * h.p), c, 1.7, false);
         h.click
     }
     fn mbtn(&mut self, n: &str, ic: Icon, cx: f32, cy: f32, rad: f32, sz: f32, on: bool) -> bool {
         let h = self.hit(id(n, 0), r(cx - rad, cy - rad, rad * 2., rad * 2.));
-        self.g.circle(cx, cy, rad, white(0.13 * h.h));
+        if h.h > 0.01 { let q = rad * (1. - 0.07 * h.p); let o = self.g.op; self.g.op = o * h.h; self.g.glass(r(cx - q, cy - q, q * 2., q * 2.), q, white(0.11), KEY); self.g.op = o; }
         let s = sz * (1. + 0.06 * h.h - 0.16 * h.p);
         if std::ptr::eq(ic, icons::PAUSE) {
             let (bw, bh) = (s * 0.23, s * 0.68);
@@ -1110,19 +1145,27 @@ impl App {
     }
     fn slider(&mut self, n: &str, a: R, v: f32, c: Col) -> (Option<f32>, bool) {
         let h = self.hit(id(n, 0), r(a.x - 4., a.y - 8., a.w + 8., a.h + 16.));
-        let hh = a.h + 3. * h.h; let y = a.cy() - hh / 2.;
+        // pulled past an end it stretches like rubber and gets thinner
+        let pull = if h.held { let m = self.inp.m.0; let o = (m - a.right()).max(0.) - (a.x - m).max(0.); o.signum() * 9. * (1. - (-o.abs() / 70.).exp()) } else { 0. };
+        let pull = self.ease(id(n, 2), pull, if h.held { 22. } else { 13. });
+        let hh = (a.h + 3. * h.h) * (1. - pull.abs() * 0.022); let y = a.cy() - hh / 2.;
+        let a = r(a.x + pull.min(0.), a.y, a.w + pull.abs(), a.h);
         self.g.rrect(r(a.x, y, a.w, hh), hh / 2., white(0.16));
         let v = if h.held { ((self.inp.m.0 - a.x) / a.w).clamp(0., 1.) } else { v.clamp(0., 1.) };
         if v > 0.002 { self.g.rrect(r(a.x, y, (a.w * v).max(hh), hh), hh / 2., c); }
+        if self.g.layered && h.h > 0.02 {
+            let (kw, kh) = (24. + 5. * h.p, 17. + 1.5 * h.p); let x = (a.x + a.w * v).clamp(a.x + kw * 0.35, a.right() - kw * 0.35);
+            let o = self.g.op; self.g.op = o * h.h; self.g.drop(r(x - kw / 2., a.cy() - kh / 2., kw, kh), kh / 2., white(0.10), Cut { bevel: 8., bend: 9., ..DROP }); self.g.op = o;
+        }
         (h.held.then_some(v), self.active == id(n, 0) && self.inp.release)
     }
     fn toggle(&mut self, n: &str, x: f32, y: f32, on: bool) -> bool {
         let a = r(x, y, 46., 28.);
         let h = self.hit(id(n, 0), a);
         let t = self.ease(id(n, 1), if on { 1. } else { 0. }, 18.);
-        self.g.rrect(a, 14., white(0.18)); self.g.rrect(a, 14., rgb(0x34C759).a(t));
+        self.g.glass(a, 14., mixc(white(0.13), rgb(0x34C759).a(0.92), t), Cut { up: -1., rim: 0.7, ..WELL });
         let w = 24. + 4. * h.p;
-        self.g.rrect(r(mix(x + 2., x + 44. - w, t), y + 2., w, 24.), 12., white(1.));
+        self.g.glass(r(mix(x + 2., x + 44. - w, t), y + 2., w, 24.), 12., white(0.97), Cut { shadow: 0.34, bevel: 7., bend: 6., rim: 0.6, ..KEY });
         h.click
     }
     fn input(&mut self, n: &str, a: R, f: Focus, hint: &str, ic: Option<Icon>) {
@@ -1132,7 +1175,9 @@ impl App {
         if (h.over && self.inp.press) || h.click { self.focus = f; }
         let on = self.focus == f;
         if on { self.ed_sync(); }
-        self.g.rrect(a, a.h / 2., white(0.09 + 0.04 * h.h + if on && f != Focus::Search { 0.05 } else { 0. }));
+        // a field is carved into the glass
+        if self.g.layered { self.g.glass(a, a.h / 2., rgb(0x05060A).a(0.22 - 0.05 * h.h - if on && f != Focus::Search { 0.05 } else { 0. }), WELL); }
+        else { self.g.rrect(a, a.h / 2., white(0.09 + 0.04 * h.h + if on && f != Focus::Search { 0.05 } else { 0. })); }
         let mut x = a.x + 14.;
         if let Some(i) = ic { self.g.icon(i, a.x + 18., a.cy(), 15., T2, 1.8, false); x += 18.; }
         let s = self.fstr(f).to_string();
@@ -1167,7 +1212,7 @@ impl App {
 
     // ---------- frame ----------
     pub fn frame(&mut self, dt: f32) -> windows::core::Result<()> {
-        self.frame += 1; self.busy = false;
+        self.frame += 1; self.busy = false; self.soon = None;
         self.dt = dt.clamp(0.0005, 0.034); let dt = self.dt; self.t += dt;
         self.cursor = 0;
         if self.frame % 512 == 0 { let f = self.frame; self.anim.retain(|_, v| v.2 + 512 > f); }
@@ -1187,7 +1232,7 @@ impl App {
         self.drop_t.t = if self.dropping && !self.open { 1. } else { 0. };
         self.bub.t = if self.timer_end.is_some() && !self.open && !self.toast_on() && self.pk.t < 0.5 && !self.dropping { 1. } else { 0. };
         let mut b = false;
-        for (s, e) in [(&mut self.w, 0.05), (&mut self.h, 0.05), (&mut self.y, 0.05), (&mut self.ot, 0.002), (&mut self.tt, 0.002), (&mut self.pk, 0.002), (&mut self.bub, 0.002), (&mut self.tst, 0.002), (&mut self.drop_t, 0.002)] { b |= s.step(dt, e); }
+        for (s, e) in [(&mut self.w, 0.05), (&mut self.h, 0.05), (&mut self.y, 0.05), (&mut self.ot, 0.002), (&mut self.tt, 0.002), (&mut self.pk, 0.002), (&mut self.bub, 0.002), (&mut self.tst, 0.002), (&mut self.drop_t, 0.002), (&mut self.tabs.0, 0.05), (&mut self.tabs.1, 0.05)] { b |= s.step(dt, e); }
         self.busy |= b;
         for i in 0..3 { self.acc_v[i] += (self.acc[i] - self.acc_v[i]) * (1. - (-dt * 5.).exp()); }
         // equaliser follows the real loudness
@@ -1248,7 +1293,20 @@ impl App {
             ..Default::default()
         };
         if self.back_dirty { self.back_dirty = false; if has { self.g.blur(); } }
-        self.g.begin(&g);
+        let mut g = g;
+        if let Some(w) = &mut self.wave {
+            w.t += dt / WAVE; self.busy = true;
+            let t = w.t.min(1.); let e = mix(t * t * (3. - 2. * t), 1. - (1. - t).powi(3), 0.45);
+            let half = 80.; let lead = 58. * (std::f32::consts::PI * t).sin();
+            let (a, b) = if w.dir > 0. { (rc.right() + half + 6., rc.x - half - 6.) } else { (rc.x - half - 6., rc.right() + half + 6.) };
+            g.lay[1] = 1.;
+            g.wv = [mix(a, b, e) * s, sm(0., 0.14, t) * (1. - sm(0.84, 1., t)), w.y * s, w.dir];
+            g.wv2 = [lead * s, 5. * s, 1.3 + t * 5., half * s];
+            g.wv3 = [17. * s, 34. * e * s, 48. * (1. - e) * s, (rc.y + 58.) * s];
+            if w.t >= 1. { self.wave = None; g.lay[1] = 0.; }
+        }
+        if o > 0. { self.g.begin_layers(&g); } else { self.g.begin(&g); self.g.drop_layers(); self.wave = None; self.tabs.0.t = 0.; }
+        self.drawing = true;
         self.g.clip(rc);
         let ca = 1. - sm(0., 0.35, o);
         self.live = !self.open && ca > 0.5;
@@ -1268,6 +1326,8 @@ impl App {
             if h.click { self.tab = Tab::Tools; self.set_open(true); }
             self.g.op = 1.;
         }
+        self.drawing = false;
+        if let Some(t) = self.go_next.take() { self.go(t); if let Some(f) = self.go_focus.take() { self.focus = f; } self.busy = true; }
         // click on the pill itself
         if !self.open && self.inp.release && self.inp.own && self.active == 0 && self.inp.inside {
             let saved = if let (Toast::Saved(_, p), true) = (&self.toast_last, self.toast_on()) { Some(p.clone()) } else { None };
@@ -1308,7 +1368,7 @@ impl App {
     fn drop_r(&self, _rc: R, _o: f32) -> (f32, f32, f32) {
         // (the pouring drop is gone: the glass changes shape as one body)
         if true { return (0., 0., 0.) }
-        let (rc, o) = (_rc, _o);
+        let rc = _rc;
         let v = self.h.d;
         if v.abs() < 60. || self.dropping { return (0., 0., 0.) }
         // a heavy drop that stays joined to the glass by a neck: never a separate dot
@@ -1548,7 +1608,7 @@ impl App {
         let h = self.hit(k, sa); if h.over { self.cursor = 2; } if (h.over && self.inp.press) || h.click { self.focus = Focus::Tr; }
         let on = self.focus == Focus::Tr;
         if on { self.ed_sync(); }
-        self.g.rrect(sa, 16., white(0.075 + 0.03 * h.h + if on { 0.02 } else { 0. })); self.g.rline(sa, 16., white(0.06), 1.);
+        self.g.glass(sa, 16., rgb(0x05060A).a(0.20 - 0.05 * h.h), WELL);
         let ta = r(sa.x + 14., sa.y + 12., iw, sh);
         if s.is_empty() {
             self.g.text("Вставь или напиши текст на французском или английском", ta, F::Reg, 13.5, T3, Al::L);
@@ -1581,7 +1641,7 @@ impl App {
         let by = ty + th + 18.;
         if !busy && !out.is_empty() {
             let a = r(x0 + pad, by, 142., 34.); let h = self.hit(id("trcp", 0), a);
-            self.g.rrect(a, 17., white(0.12 + 0.08 * h.h - 0.04 * h.p));
+            self.g.glass(a, 17., white(0.12 + 0.08 * h.h - 0.04 * h.p), KEY);
             self.g.icon(icons::COPY, a.x + 21., a.cy(), 15., T1, 1.8, false);
             self.g.text("Копировать", r(a.x + 36., a.y, a.w - 40., a.h), F::Med, 13., T1, Al::L);
             if h.click { self.acts.push(Act::Copy(out.clone())); self.set_open(false); self.toast(Toast::Info(icons::CHECK, "Перевод скопирован".into()), 1.4); return }
@@ -1589,7 +1649,7 @@ impl App {
         let edited = !s.trim().is_empty() && s.trim() != src;
         if edited {
             let a = r(x0 + ww - pad - 128., by, 128., 34.); let h = self.hit(id("trgo", 0), a);
-            self.g.rrect(a, 17., T1.a(0.88 + 0.12 * h.h)); self.g.text("Перевести", a, F::Semi, 13., rgb(0x15161A), Al::C);
+            self.g.glass(a, 17., T1.a(0.88 + 0.12 * h.h), KEY); self.g.text("Перевести", a, F::Semi, 13., rgb(0x15161A), Al::C);
             if h.click { self.tr_go(); }
         } else { self.g.text("Alt + T  или  Ctrl + C дважды", r(x0 + ww - pad - 260., by, 260., 34.), F::Reg, 12., T3, Al::R); }
         let total = by + 34. + 18. - y0;
@@ -1597,29 +1657,42 @@ impl App {
     }
     fn header(&mut self, x0: f32, y0: f32) {
         let tabs = [(Tab::Home, icons::HOUSE, "Главная"), (Tab::Desk, icons::LAYOUT_GRID, "Рабочий стол"), (Tab::Shelf, icons::INBOX, "Полка"), (Tab::Tools, icons::TIMER, "Инструменты"), (Tab::Friends, icons::USERS, "Друзья"), (Tab::Set, icons::SETTINGS, "Настройки")];
-        let mut x = x0 + 18.;
+        let mut x = x0 + 18.; let mut act = None;
         for (i, (t, ic, n)) in tabs.into_iter().enumerate() {
             let on = self.tab == t && self.search.is_empty();
             let s = self.ease(id("tabw", i), if on { 1. } else { 0. }, 14.);
             let tw = self.g.width(n, F::Med, 13.) + 8.;
             let a = r(x, y0 + 14., 36. + tw * s, 34.);
             let h = self.hit(id("tab", i), a);
-            self.g.rrect(a, 17., white(0.15 * s + 0.08 * h.h * (1. - s)));
+            self.pop(a, 17., 0.09, h.h * (1. - s) * 0.5);
+            if on { act = Some(a); }
             self.g.icon(ic, a.x + 18., a.cy(), 17., T1.a(mix(0.62 + 0.3 * h.h, 1., s)), 1.8, false);
             if s > 0.3 { let o = self.g.op; self.g.op = o * sm(0.4, 1., s); self.g.clip(a); self.g.text(n, r(a.x + 33., a.y, tw + 4., a.h), F::Med, 13., T1, Al::L); self.g.unclip(); self.g.op = o; }
             self.tab_rects[i] = a;
             if h.click { self.go(t) }
             x += a.w + 4.;
         }
+        // its front edge hurries ahead and the back one follows, so it stretches on the way and gets thinner
+        if let Some(a) = act {
+            if self.tabs.0.t == 0. { self.tabs.0 = Spring::new(a.x, 0.3, 0.9); self.tabs.1 = Spring::new(a.right(), 0.3, 0.9); }
+            self.tabs.0.t = a.x; self.tabs.1.t = a.right();
+        }
+        let q = self.ease(id("tabq", 0), if act.is_some() { 1. } else { 0. }, 14.);
+        if q > 0.01 && self.tabs.0.t != 0. {
+            let (l, rr) = (self.tabs.0.v, self.tabs.1.v.max(self.tabs.0.v + 26.)); let long = ((rr - l) - (self.tabs.1.t - self.tabs.0.t)).max(0.);
+            let th = (long * 0.045).min(5.); let o = self.g.op; self.g.op = o * q;
+            self.g.drop(r(l, y0 + 14. + th, rr - l, 34. - 2. * th), 17., white(0.10), DROP); self.g.op = o;
+        }
         let n = self.now;
-        self.input("srch", r(x0 + 742. - 190., y0 + 14., 190., 34.), Focus::Search, "Начни печатать", Some(icons::SEARCH));
+        // the search is as wide as the card under it (the calendar), the date and the clock stand over the middle of theirs (the weather)
+        self.input("srch", r(x0 + 578., y0 + 14., 164., 34.), Focus::Search, "Начни печатать", Some(icons::SEARCH));
         let t = format!("{}:{:02}", n.h, n.mi); let d = format!("{}, {} {}", WDS[n.wd as usize % 7], n.d, &MON[(n.mo.max(1) - 1) as usize % 12]);
-        let rx = x0 + 742. - 190. - 14.;
-        let w = self.g.width(&t, F::Semi, 14.5);
-        self.g.text(&t, r(rx - w - 2., y0 + 14., w + 2., 34.), F::Semi, 14.5, T1, Al::R);
+        let w = self.g.width(&t, F::Semi, 14.5); let dw = self.g.width(&d, F::Reg, 12.5); let cx = x0 + 484.;
         // the date gives way when the tabs need the room
-        let dw = (rx - w - 10. - x - 6.).min(130.);
-        if dw > 60. { self.g.text(&d, r(rx - w - 10. - dw, y0 + 14., dw, 34.), F::Reg, 12.5, T2, Al::R); }
+        let all = dw + 9. + w; let full = cx - all / 2. > x + 4.;
+        let l = if full { cx - all / 2. } else { cx - w / 2. };
+        if full { self.g.text(&d, r(l, y0 + 14., dw + 4., 34.), F::Reg, 12.5, T2, Al::L); }
+        self.g.text(&t, r(if full { l + dw + 9. } else { l }, y0 + 14., w + 4., 34.), F::Semi, 14.5, T1, Al::L);
     }
 
     fn home(&mut self, b: R) {
@@ -1669,22 +1742,28 @@ impl App {
         let st = self.stats.clone(); let cw = s.w / 4.;
         let hue = |v: f32| if v > 0.9 { rgb(0xFF453A) } else if v > 0.75 { rgb(0xFF9F0A) } else { rgb(0x34C759) };
         for (i, (n, v)) in [("Процессор", st.cpu), ("Память", st.ram), ("Диск", st.disk)].into_iter().enumerate() {
-            let x = s.x + cw * (i as f32 + 0.5); let vv = self.ease(id("ring", i), v, 6.);
-            self.g.ring(x, s.y + 36., 20., 4., vv, hue(v), white(0.12));
-            self.g.text(&format!("{}", (v * 100.).round() as i32), r(x - 20., s.y + 26., 40., 20.), F::Semi, 12.5, T1, Al::C);
-            self.g.text(n, r(x - cw / 2., s.y + 64., cw, 16.), F::Reg, 11., T2, Al::C);
+            self.gauge(i, n, s.x + cw * (i as f32 + 0.5), s.y, cw, v, hue(v));
         }
         let x = s.x + cw * 3.5;
         if let Some((p, ch)) = st.bat {
-            self.g.ring(x, s.y + 36., 20., 4., p, if ch { rgb(0x34C759) } else if p < 0.2 { rgb(0xFF453A) } else { T1 }, white(0.12));
-            self.g.text(&format!("{}", (p * 100.) as i32), r(x - 20., s.y + 26., 40., 20.), F::Semi, 12.5, T1, Al::C);
-            self.g.text(if ch { "Зарядка" } else { "Батарея" }, r(x - cw / 2., s.y + 64., cw, 16.), F::Reg, 11., T2, Al::C);
+            self.gauge(3, if ch { "Зарядка" } else { "Батарея" }, x, s.y, cw, p, if ch { rgb(0x34C759) } else if p < 0.2 { rgb(0xFF453A) } else { rgb(0x3FA9F5) });
         } else {
             for (i, (a, v)) in [("↓", st.down), ("↑", st.up)].into_iter().enumerate() {
                 self.g.text(&format!("{a} {}", speed(v)), r(x - cw / 2. - 4., s.y + 19. + 18. * i as f32, cw + 4., 16.), F::Med, 11., if i == 0 { T1 } else { T2 }, Al::C);
             }
-            self.g.text("Сеть", r(x - cw / 2., s.y + 64., cw, 16.), F::Reg, 11., T2, Al::C);
+            self.g.text("Сеть", r(x - cw / 2., s.y + 66., cw, 16.), F::Reg, 11., T2, Al::C);
         }
+    }
+    /// One reading of the system, a little ball of liquid: x is the middle of its column, y the top of the card.
+    /// The liquid stirs only while its level is on the way to a new one, so at rest it costs nothing.
+    fn gauge(&mut self, i: usize, n: &str, x: f32, y: f32, cw: f32, v: f32, c: Col) {
+        let v = ((v * 100.).round() / 100.).clamp(0., 1.); 
+        // a load that wavers by a percent or two just moves there; only a real change flows (and takes frames)
+        let was = self.levels[i]; if v != was.0 { self.levels[i] = (v, (v - was.0).abs() < 0.035); }
+        let small = self.levels[i].1; let lv = self.ease(id("ring", i), v, if small { 45. } else { 7. }); let far = if small { 0. } else { v - lv };
+        self.g.text(&format!("{}", (v * 100.).round() as i32), r(x - 24., y + 24., 48., 20.), F::Semi, 14., T1, Al::C);
+        self.g.ball(x, y + 34., 25., c, Liquid { fill: lv, lean: (far * 0.5).clamp(-0.10, 0.10), stir: (far.abs() * 0.35).min(0.05), phase: self.t * 6. + i as f32, hover: 0., glow: 1. });
+        self.g.text(n, r(x - cw / 2., y + 66., cw, 16.), F::Reg, 11., T2, Al::C);
     }
     fn volume(&mut self, a: R) {
         let v = self.vol_drag.unwrap_or(self.audio.vol);
@@ -1707,7 +1786,7 @@ impl App {
             let (a, b) = (if a.is_empty() { "Загружаю…" } else { a }.to_string(), b.to_string());
             self.g.text(&a, r(w.x + 6., w.y + 92., w.w - 12., 22.), F::Semi, 14., T1, Al::C);
             self.g.text(&b, r(w.x + 6., w.y + 113., w.w - 12., 18.), F::Reg, 12., T2, Al::C);
-            if h.click { self.go(Tab::Set); self.focus = Focus::City; }
+            if h.click { self.go(Tab::Set); self.go_focus = Some(Focus::City); }
             return;
         }
         let (ic, c, d) = wicon(wt.code, wt.day);
@@ -1747,8 +1826,8 @@ impl App {
             let has = self.has_notes(&dkey(y, m, d));
             let h = self.hit(id("cd", (y * 400 + m as i32 * 32 + d as i32) as usize), r(cx - cw / 2., cy - 10.5, cw, 21.));
             let r0 = 10. * (1. - 0.08 * h.p);
-            if has { self.g.circle(cx, cy, r0, ORANGE); if today { self.g.ring(cx, cy, r0 + 1.6, 1.6, 0., T1, T1); } }
-            else if today { self.g.circle(cx, cy, r0, T1); }
+            if has { self.g.orb(cx, cy, r0, ORANGE, KEY); if today { self.g.ring(cx, cy, r0 + 1.6, 1.6, 0., T1, T1); } }
+            else if today { self.g.orb(cx, cy, r0, T1, KEY); }
             else { self.g.circle(cx, cy, r0, white(0.15 * h.h)); }
             let col = if today || has { rgb(0x16120A) } else if k % 7 >= 5 { T2 } else { T1 };
             self.g.text(&d.to_string(), r(cx - 12., cy - 8., 24., 16.), if today || has { F::Semi } else { F::Reg }, 11., col, Al::C);
@@ -1816,14 +1895,14 @@ impl App {
         let ok = !self.note_in.trim().is_empty();
         let b = r(a.right() - 10. - 34., a.bottom() - 44., 34., 34.);
         let h = self.hit(id("nadd", 0), b);
-        self.g.circle(b.cx(), b.cy(), 17. * (1. - 0.06 * h.p), if ok { ORANGE.a(0.9 + 0.1 * h.h) } else { white(0.10) });
+        self.g.orb(b.cx(), b.cy(), 17. * (1. - 0.06 * h.p), if ok { ORANGE.a(0.9 + 0.1 * h.h) } else { white(0.10) }, KEY);
         self.g.icon(icons::PLUS, b.cx(), b.cy(), 16., if ok { rgb(0x16120A) } else { T3 }, 2.2, false);
         if h.click && ok { self.add_note(); self.focus = Focus::Note; }
     }
     /// One desktop item: icon, name, open / right-click / drag-out.
     fn cell(&mut self, n: &'static str, i: usize, it: &Item, a: R, isz: f32, lines: i32, sel: bool) {
         let h = self.hit(id(n, i) ^ id(&it.path, 0), a);
-        self.g.rrect(a.inset(2.), 16., white(0.10 * h.h + if sel { 0.13 } else { 0. }));
+        self.pop(a.inset(2.), 16., 0.12, h.h.max(if sel { 1. } else { 0. }));
         let k = isz * (1. + 0.05 * h.h - 0.10 * h.p);
         let cy = a.y + 8. + isz / 2.;
         let ic = match self.icons.get(&it.path) {
@@ -1832,7 +1911,7 @@ impl App {
         };
         match ic.flatten() {
             Some(b) => { let sz = unsafe { b.GetSize() }; let th = it.thumb && (sz.width - sz.height).abs() > 1.; self.g.image(&b, r(a.cx() - k / 2. - if th { 5. } else { 0. }, cy - k / 2., k + if th { 10. } else { 0. }, k), if th { 7. } else if it.thumb { 3. } else { 0. }, false, 1.); }
-            None => { self.g.rrect(r(a.cx() - k / 2., cy - k / 2., k, k), 12., white(0.08)); self.g.icon(cat_info(it.cat).1, a.cx(), cy, 20., T2, 1.7, false); }
+            None => { self.g.glass(r(a.cx() - k / 2., cy - k / 2., k, k), 12., white(0.08), KEY); self.g.icon(cat_info(it.cat).1, a.cx(), cy, 20., T2, 1.7, false); }
         }
         let ty = a.y + 8. + isz + 5.;
         if lines == 1 { self.g.text(&it.name, r(a.x + 3., ty, a.w - 6., 15.), F::Reg, 11., T1, Al::C); }
@@ -1863,14 +1942,14 @@ impl App {
             let a = r(b.x, b.y + rh * i as f32, sw, rh - 2.);
             let on = self.cat == c; let h = self.hit(id("cat", i), a);
             let s = self.ease(id("cats", i), if on { 1. } else { 0. }, 16.);
-            self.g.rrect(a, 11., white(0.15 * s + 0.07 * h.h * (1. - s)));
+            self.pop(a, 11., 0.05 + 0.08 * s, s.max(h.h * 0.7));
             self.g.icon(ic, a.x + 18., a.cy(), 15., T1.a(mix(0.65, 1., s)), 1.8, false);
             self.g.text(n, r(a.x + 35., a.y, 94., a.h), F::Med, 12.5, T1.a(mix(0.85, 1., s)), Al::L);
             self.g.text(&cnt.to_string(), r(a.right() - 44., a.y, 34., a.h), F::Med, 11., T3, Al::R);
             if h.click { self.cat = c; self.scroll = (0., 0.); self.busy = true; }
         }
         let a = r(b.x, b.bottom() - 32., sw, 32.); let h = self.hit(id("hideic", 0), a);
-        self.g.rrect(a, 16., white(0.09 + 0.06 * h.h));
+        self.g.glass(a, 16., white(0.09 + 0.06 * h.h), KEY);
         self.g.icon(if self.icons_on { icons::EYE_OFF } else { icons::EYE }, a.x + 19., a.cy(), 15., T1, 1.8, false);
         self.g.text(if self.icons_on { "Убрать значки" } else { "Вернуть значки" }, r(a.x + 35., a.y, 124., a.h), F::Med, 12., T1, Al::L);
         if h.click { self.icons_on = !self.icons_on; self.acts.push(Act::Icons); }
@@ -1957,14 +2036,14 @@ impl App {
         let kt = if self.keep { "Закреплён на экране" } else { "Не закрывать" };
         let kw = self.g.width(kt, F::Med, 12.) + 44.; let a = r(b.right() - kw, b.y, kw, 30.); let h = self.hit(id("keep", 0), a);
         let k = self.ease(id("keep", 1), if self.keep { 1. } else { 0. }, 16.);
-        self.g.rrect(a, 15., mixc(white(0.10 + 0.07 * h.h), white(0.92), k));
+        self.g.glass(a, 15., mixc(white(0.10 + 0.07 * h.h), white(0.92), k), KEY);
         let c = mixc(T1, rgb(0x15161A), k);
         self.g.icon(if self.keep { icons::PIN_OFF } else { icons::PIN }, a.x + 18., a.cy(), 14., c, 1.8, false); self.g.text(kt, r(a.x + 31., a.y, kw - 36., a.h), F::Med, 12., c, Al::L);
         if h.click { self.keep = !self.keep; self.busy = true; }
         let mut x = a.x;
         for (i, (t, ic)) in [("Папку", icons::FOLDER_PLUS), ("Файл", icons::FILE_TEXT)].into_iter().enumerate() {
             let aw = self.g.width(t, F::Med, 12.) + 44.; let a = r(x - aw - 8., b.y, aw, 30.); x = a.x; let h = self.hit(id("addsh", i), a);
-            self.g.rrect(a, 15., white(0.10 + 0.07 * h.h)); self.g.icon(ic, a.x + 18., a.cy(), 15., T1, 1.8, false); self.g.text(t, r(a.x + 31., a.y, aw - 36., a.h), F::Med, 12., T1, Al::L);
+            self.g.glass(a, 15., white(0.10 + 0.07 * h.h), KEY); self.g.icon(ic, a.x + 18., a.cy(), 15., T1, 1.8, false); self.g.text(t, r(a.x + 31., a.y, aw - 36., a.h), F::Med, 12., T1, Al::L);
             if h.click { self.acts.push(Act::PickShelf(i == 0)); }
         }
         let v = r(b.x, b.y + 38., b.w - 8., self.h.t - 60. - 38.);
@@ -2069,7 +2148,7 @@ impl App {
         if a.x < d.right() {
             let h = self.hit(id("dplus", 0), a);
             let k = r(a.cx() - 20., a.y + 8., 40., 40.);
-            self.g.rrect(k, 12., white(0.05 + 0.09 * h.h)); self.g.rline(k, 12., white(0.18 + 0.12 * h.h), 1.2);
+            self.g.glass(k, 12., white(0.04 + 0.09 * h.h), KEY);
             self.g.icon(icons::PLUS, k.cx(), k.cy(), 18. * (1. - 0.1 * h.p), T2.a(1. + 0.6 * h.h), 2., false);
             self.g.text("Добавить", r(a.x + 3., a.y + 53., a.w - 6., 15.), F::Reg, 11., T2, Al::C);
             if h.click { self.acts.push(Act::PickDock); }
@@ -2084,68 +2163,92 @@ impl App {
         if let Some(p) = del { self.undock(&p); }
     }
 
-    fn tools(&mut self, b: R) {
-        // timer
-        let t = r(b.x, b.y, 220., 214.); self.tile(t);
+    /// Digits that stand still while they change: each one in a cell of its own.
+    fn digits(&mut self, s: &str, cx: f32, cy: f32, size: f32, c: Col) {
+        let (w, k) = (self.g.width("0", F::Disp, size).max(self.g.width("4", F::Disp, size)), self.g.width(":", F::Disp, size) + size * 0.05);
+        let cell = |c: char| if c == ':' { k } else { w };
+        let mut x = cx - s.chars().map(cell).sum::<f32>() / 2.;
+        for ch in s.chars() { let cw = cell(ch); let up = if ch == ':' { size * 0.055 } else { 0. }; self.g.text(&ch.to_string(), r(x - 8., cy - size * 0.7 - up, cw + 16., size * 1.4), F::Disp, size, c, Al::C); x += cw; }
+    }
+    /// A round button that keeps going while it is held.
+    fn step_btn(&mut self, n: &str, ic: Icon, cx: f32, cy: f32) -> bool {
+        let k = id(n, 0); let q = 16.; let h = self.hit(k, r(cx - q, cy - q, q * 2., q * 2.));
+        let q = q * (1. - 0.05 * h.p);
+        self.g.orb(cx, cy, q, white(0.12 + 0.09 * h.h), KEY); self.g.icon(ic, cx, cy, 15., T1.a(0.85 + 0.15 * h.h), 1.9, false);
+        let now = Instant::now();
+        if h.over && self.inp.press { self.rep = Some((k, now + Duration::from_millis(380), 0)); return true }
+        if h.held && h.over { if let Some((o, at, i)) = self.rep { if o == k { self.busy = true; if now >= at { self.rep = Some((k, now + Duration::from_millis(if i < 8 { 95 } else { 45 }), i + 1)); return true } } } }
+        false
+    }
+    /// The timer: a glass ball with liquid in it. Its level is pulled to set the time; once started it runs out together with the time.
+    fn timer(&mut self, t: R) {
+        self.tile(t);
         let run = self.timer_end.is_some(); let left = self.timer_now();
-        let c = (t.cx(), t.y + 79.);
         let paused = !run && (left - self.timer_total).abs() > 0.5;
-        let edit = !run; // while paused, turning a ring sets a new time
-        let (ro, ri) = (61., 44.);
-        // which ring is under the pointer: 1 minutes (outer), 2 seconds (inner)
-        let (dx, dy) = (self.inp.m.0 - c.0, self.inp.m.1 - c.1);
-        let (dist, ang) = ((dx * dx + dy * dy).sqrt(), dx.atan2(-dy));
-        let band = if !(self.live && self.inp.inside && edit) { 0 } else if (dist - ro).abs() < 11. { 1 } else if (dist - ri).abs() < 10. { 2 } else { 0 };
-        if band != 0 && self.dial.is_none() { self.cursor = 1; }
-        if band != 0 && self.inp.press { self.dial = Some((band, ang, 0.)); self.active = id("dial", 0); self.dragged = true; }
-        if let Some((w, last, acc)) = self.dial {
-            self.cursor = 1;
-            if !self.inp.down { self.dial = None; self.acts.push(Act::Save); }
+        let edit = !run && !paused;
+        let (cx, cy, rad) = (t.cx(), t.y + 86., 74.); let m = self.inp.m; let dt = self.dt;
+        // where a level is on the screen, and the other way round (past the brim it goes on)
+        let k = rad * BALL / BALL_COS; let y_of = |f: f32| cy - (f * (1. + BRIM) - 1.) * k; let f_of = |y: f32| ((cy - y) / k + 1.) / (1. + BRIM);
+        // ---- the hand on the level
+        let over = self.live && self.inp.inside && edit && (m.0 - cx).hypot(m.1 - cy) < rad;
+        if over && self.inp.press {
+            let y = y_of(self.ball.lv.v); self.ball.grab = Some(if (m.1 - y).abs() < 14. { y - m.1 } else { 0. }); self.ball.last = m;
+            self.active = id("ball", 0); self.dragged = true;
+        }
+        let mut to = if run || paused { (left / self.timer_total.max(1.)).clamp(0., 1.) } else { Ball::level(self.cfg.timer_s as f32) };
+        if let Some(o) = self.ball.grab {
+            if !self.inp.down || !edit { self.ball.grab = None; self.ball.unsaved = true; }
             else {
-                let mut da = ang - last;
-                if da > std::f32::consts::PI { da -= std::f32::consts::TAU } else if da < -std::f32::consts::PI { da += std::f32::consts::TAU }
-                let acc = acc + da * 60. / std::f32::consts::TAU;
-                let steps = acc.trunc();
-                if steps != 0. { self.set_secs(self.cfg.timer_s as i32 + steps as i32 * if w == 1 { 60 } else { 1 }); }
-                self.dial = Some((w, ang, acc - steps));
+                let f = f_of(m.1 + o);
+                let s = if f < 1. { let s = 3600. * f.max(0.).powi(2); let q = if s < 60. { 10. } else if s < 300. { 30. } else if s < 1200. { 60. } else { 300. }; (s / q).round() * q }
+                    else { 3600. + ((y_of(1.) - m.1 - o) / 5.).floor() * 300. };
+                if (s as i32).max(10) != self.cfg.timer_s as i32 { self.set_secs(s as i32); }
+                to = f.clamp(0., 1.);
+                let d = (m.0 - self.ball.last.0, m.1 - self.ball.last.1); self.ball.last = m;
+                self.ball.lean.d += (d.0 * 0.030 + d.1.abs() * 0.008 * (m.0 - cx).signum()).clamp(-0.8, 0.8); self.ball.stir = (self.ball.stir + (d.0.abs() + d.1.abs()) * 0.0011).min(0.045);
             }
         }
-        if self.live && edit && self.inp.wheel != 0. && t.has(self.inp.m) && self.dial.is_none() {
-            let k = if band == 2 { 5 } else { 60 };
-            self.set_secs(self.cfg.timer_s as i32 + self.inp.wheel.signum() as i32 * k); self.acts.push(Act::Save);
+        let held = self.ball.grab.is_some();
+        if over || held { self.cursor = 3; }
+        if self.live && edit && self.inp.wheel != 0. && t.has(m) && !held {
+            // a touchpad sends the wheel in small pieces
+            self.ball.roll += self.inp.wheel; while self.ball.roll.abs() >= 0.99 { let u = self.ball.roll > 0.; self.nudge(u); self.ball.roll -= if u { 1. } else { -1. }; }
         }
-        let held = self.dial.map(|d| d.0).unwrap_or(0);
-        let total = self.cfg.timer_s;
-        let (mv, sv) = if run || paused { (left / self.timer_total.max(1.), (left.ceil() as u32 % 60) as f32 / 60.) } else { let m = total / 60; (if m > 0 && m % 60 == 0 { 1. } else { (m % 60) as f32 / 60. }, (total % 60) as f32 / 60.) };
-        let mv = self.ease(id("tmv", 0), mv, if held != 0 { 30. } else { 14. }); let sv = self.ease(id("tsv", 0), sv, if held != 0 { 30. } else { 14. });
-        let ho = self.ease(id("tho", 0), if band == 1 || held == 1 { 1. } else { 0. }, 16.);
-        let hi = self.ease(id("thi", 0), if band == 2 || held == 2 { 1. } else { 0. }, 16.);
-        self.g.ring(c.0, c.1, ro, 7. + 2. * ho, mv, ORANGE, white(0.11 + 0.06 * ho));
-        self.g.ring(c.0, c.1, ri, 5. + 2. * hi, sv, rgb(0xFFD60A), white(0.10 + 0.06 * hi));
-        if edit {
-            // knobs to grab
-            for (rad, v, k, col) in [(ro, mv, ho, ORANGE), (ri, sv, hi, rgb(0xFFD60A))] {
-                let a = v * std::f32::consts::TAU; let (x, y) = (c.0 + rad * a.sin(), c.1 - rad * a.cos());
-                self.g.circle(x, y + 1., 7.5 + 1.5 * k, rgb(0x000000).a(0.25)); self.g.circle(x, y, 7. + 1.5 * k, white(1.)); self.g.circle(x, y, 3., col);
-            }
-        }
-        let txt = mmss(if run || paused { left.ceil() as f64 } else { total as f64 });
-        self.g.text(&txt, r(c.0 - 40., c.1 - 17., 80., 30.), F::Disp, if txt.len() > 5 { 17. } else { 23. }, T1, Al::C);
-        let cap = if held == 1 || (band == 1 && held == 0) { "минуты" } else if held == 2 || band == 2 { "секунды" } else if edit && !paused { "крути кольца" } else { "" };
-        self.g.text(cap, r(c.0 - 36., c.1 + 11., 72., 14.), F::Med, 10., if cap == "крути кольца" { T3 } else { T2 }, Al::C);
-        if !run && !paused {
-            for (i, n) in [5u32, 15, 25, 45].into_iter().enumerate() {
-                let a = r(t.x + 14. + 48.67 * i as f32, t.y + 146., 46., 24.); let h = self.hit(id("tp", i), a); let on = total == n * 60;
-                self.g.rrect(a, 12., white(0.08 + 0.07 * h.h + if on { 0.10 } else { 0. })); self.g.text(&format!("{n} мин"), a, F::Med, 11., T1, Al::C);
-                if h.click { self.set_secs(n as i32 * 60); self.acts.push(Act::Save); }
-            }
-        }
-        let a = r(t.x + 14., t.y + 176., if run || paused { 124. } else { 192. }, 28.);
-        let h = self.hit(id("tgo", 0), a);
-        let h = Hit { click: h.click && (run || paused || total > 0), ..h };
-        self.g.rrect(a, 14., rgb(0xFF9F0A).a(0.88 + 0.12 * h.h)); self.g.text(if run { "Пауза" } else if paused { "Продолжить" } else { "Старт" }, a, F::Semi, 12.5, rgb(0x1A1206), Al::C);
+        if self.ball.unsaved && !self.inp.down { self.ball.unsaved = false; self.acts.push(Act::Save); }
+        // ---- the liquid: poured when the time jumps, at the hand while it is held, and otherwise simply running out
+        let q = &mut self.ball;
+        if q.seen + 2 < self.frame { q.lv = Spring::new(to, 0.6, 1.); q.lean = Spring::new(0., 0.86, 0.30); q.lean.d = 1.1 * self.dir; q.stir = 0.03; }
+        q.seen = self.frame;
+        if held { q.lv.set(to, 0.15, 1.); } else if (to - q.lv.t).abs() > 0.012 { let far = (to - q.lv.v).abs(); q.lv.set(to, 0.34 + 0.75 * far, 1.); q.stir = (q.stir + 0.05 * far.sqrt()).min(0.045); q.lean.d += 0.9 * far * if to > q.lv.v { 1. } else { -1. }; } else { q.lv.t = to; }
+        let mut b = q.lv.step(dt, 0.0006); b |= q.lean.step(dt, 0.0012);
+        q.stir *= (-dt * 1.7).exp(); if q.stir > 0.0022 { b = true; } else if !run { q.stir = 0.; }
+        // while the time runs the surface is never quite still: slow enough to need few frames, and only when somebody may be looking
+        let calm = if run { 0.0085 } else { 0. }; let amp = q.stir.max(calm);
+        q.phase += dt * mix(1.3, 7.5, (q.stir / 0.03).min(1.));
+        let lean = q.lean.v + if run { 0.022 * (self.t * 0.8).sin() } else { 0. };
+        let liq = Liquid { fill: q.lv.v, lean, stir: amp, phase: q.phase, hover: 0., glow: 0. };
+        if b { self.busy = true; } else if run && self.inp.inside { self.soon = Some(Instant::now() + Duration::from_millis(33)); }
+        let hv = self.ease(id("ballh", 0), if over || held { 1. } else { 0. }, 12.); let glow = self.ease(id("ballg", 0), if paused { 0. } else { 1. }, 6.);
+        let txt = mmss(if edit { self.cfg.timer_s as f64 } else { left.ceil() as f64 });
+        self.digits(&txt, cx, cy, if txt.len() > 5 { 25. } else { 33. }, T1.a(mix(0.7, 1., glow)));
+        self.g.ball(cx, cy, rad, ORANGE, Liquid { hover: hv, glow, ..liq });
+        // ---- one row of buttons: less, start, more; once it runs the left one takes it back
+        let y = t.bottom() - 14. - 16.; let sw = self.ease(id("tsw", 0), if edit { 0. } else { 1. }, 14.);
+        let lx = t.x + 30.; let o = self.g.op;
+        if self.step_btn("tless", if sw < 0.5 { MINUS } else { icons::ROTATE_CCW }, lx, y) { if edit { self.nudge(false); } else { self.timer_end = None; self.rep = None; self.set_secs(self.cfg.timer_s as i32); } }
+        self.g.op = o;
+        if self.step_btn("tmore", icons::PLUS, t.right() - 30., y) { if edit { self.nudge(true); } else { self.timer_total += 60.; self.timer_left += 60.; if let Some(e) = &mut self.timer_end { *e += Duration::from_secs(60); } self.busy = true; } }
+        let a = r(t.x + 54., y - 16., t.w - 108., 32.); let h = self.hit(id("tgo", 0), a);
+        self.g.glass(a, 16., white(0.17 + 0.09 * h.h), KEY);
+        let s = if run { "Пауза" } else if paused { "Продолжить" } else { "Старт" }; let sz = if paused { 12.5 } else { 13. }; let w = self.g.width(s, F::Semi, sz); let x = a.cx() - (w + 16.) / 2.;
+        if run { for k in [0., 5.5] { self.g.rrect(r(x + 0.5 + k, a.cy() - 5., 3., 10.), 1.2, ORANGE); } } else { self.g.icon(PLAY, x + 5., a.cy(), 14., ORANGE, 1.4, true); }
+        self.g.text(s, r(x + 16., a.y, w + 6., a.h), F::Semi, sz, T1, Al::L);
         if h.click { if run { self.timer_left = left; self.timer_end = None; } else { self.timer_end = Some(Instant::now() + Duration::from_secs_f32(left)); } self.busy = true; }
-        if run || paused { let a = r(t.x + 144., t.y + 176., 62., 28.); let h = self.hit(id("tst", 0), a); self.g.rrect(a, 14., white(0.12 + 0.08 * h.h)); self.g.text("Сброс", a, F::Med, 12.5, T1, Al::C); if h.click { self.timer_end = None; self.timer_left = self.timer_total; self.busy = true; } }
+    }
+    /// A step up or down for the time that is being set.
+    fn nudge(&mut self, up: bool) { self.ball.unsaved = true; self.set_secs(Ball::next(self.cfg.timer_s as i32, up)); }
+    fn tools(&mut self, b: R) {
+        self.timer(r(b.x, b.y, 220., 214.));
         // tasks
         let k = r(b.x + 232., b.y, 246., 214.); self.tile(k);
         self.input("task", r(k.x + 10., k.y + 10., k.w - 20., 32.), Focus::Task, "Новая задача", Some(icons::PLUS));
@@ -2170,7 +2273,7 @@ impl App {
         if self.clips.is_empty() { self.g.text("Скопированный текст будет тут", r(c.x, c.y + 54., c.w, 18.), F::Reg, 12., T2, Al::C); }
         for (i, s) in self.clips.clone().into_iter().take(3).enumerate() {
             let a = r(c.x + 8., c.y + 32. + 28. * i as f32, c.w - 16., 26.); let h = self.hit(id("cl", i), a);
-            self.g.rrect(a, 10., white(0.06 + 0.08 * h.h));
+            self.g.glass(a, 10., white(0.06 + 0.08 * h.h), KEY);
             let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
             self.g.text(&one, r(a.x + 10., a.y, a.w - 20. - 18. * h.h, a.h), F::Reg, 12., T1, Al::L);
             if h.h > 0.05 { self.g.icon(icons::COPY, a.right() - 14., a.cy(), 12., T1.a(h.h), 1.8, false); }
@@ -2196,7 +2299,7 @@ impl App {
                 // the Recycle Bin only when ticked: what is in it was put there by hand
                 let a = r(q.x + 13., q.y + 64., q.w - 26., 20.); let h = self.hit(id("jbin", 0), a);
                 let on = self.junk_bin;
-                self.g.rrect(r(a.x + 1., a.y + 3., 14., 14.), 4., if on { rgb(0x64D2FF) } else { white(0.12 + 0.1 * h.h) });
+                self.g.glass(r(a.x + 1., a.y + 3., 14., 14.), 4., if on { rgb(0x64D2FF) } else { white(0.12 + 0.1 * h.h) }, KEY);
                 if on { self.g.icon(icons::CHECK, a.x + 8., a.y + 10., 11., rgb(0x0A0F14), 2.2, false); }
                 self.g.text(&format!("и Корзина · {}", human(j.bin)), r(a.x + 22., a.y, a.w - 22., a.h), F::Reg, 12., if on { T1 } else { T2 }, Al::L);
                 if h.click { self.junk_bin = !on; self.busy = true; }
@@ -2207,7 +2310,7 @@ impl App {
         let can = self.junk_busy == 0 && n > 0;
         let h = self.hit(id("jgo", 0), a);
         let lbl = if let (Some(f), false) = (self.junk_freed, can) { if f > 0 { format!("Освобождено {}", human(f)) } else { "Уже чисто".into() } } else if n > 0 { format!("Очистить {}", human(n)) } else if j.is_some() { "Мусора нет".into() } else { "Очистить".into() };
-        self.g.rrect(a, 13., if can { rgb(0x64D2FF).a(0.85 + 0.15 * h.h) } else { white(0.08) });
+        self.g.glass(a, 13., if can { rgb(0x64D2FF).a(0.85 + 0.15 * h.h) } else { white(0.08) }, KEY);
         self.g.text(&lbl, a, F::Semi, 12., if can { rgb(0x0A0F14) } else { T2 }, Al::C);
         if h.click && can { self.junk_busy = 2; self.junk_freed = None; self.acts.push(Act::Junk(Some(self.junk_bin))); self.busy = true; }
     }
@@ -2233,7 +2336,7 @@ impl App {
             let op = i % 4 == 3; let eq = i == 19; let fun = i < 3;
             let bg = if eq { blue.a(0.85 + 0.15 * hh.h) } else if op { blue.a(0.20 + 0.12 * hh.h) } else if fun { white(0.13 + 0.08 * hh.h) } else { white(0.07 + 0.08 * hh.h) };
             let a2 = a.inset(1.5 * hh.p);
-            self.g.rrect(a2, 12., bg);
+            self.g.glass(a2, 12., bg, KEY);
             let col = if eq { rgb(0x0A0F14) } else if op { blue } else if i == 0 { rgb(0xFF9F0A) } else { T1 };
             if *k == "⌫" { self.g.icon(icons::ARROW_LEFT, a2.cx(), a2.cy(), 18., col, 2., false); } else { self.g.text(k, a2, if op || eq { F::Semi } else { F::Med }, if op || eq { 19. } else { 16. }, col, Al::C); }
             if hh.click { self.calc_key(k); }
@@ -2274,10 +2377,10 @@ impl App {
         self.toast(Toast::Info(icons::CHECK, "Скопировано".into()), 1.2);
         self.busy = true;
     }
-    fn set_secs(&mut self, s: i32) { let s = s.clamp(0, 180 * 60) as u32; self.cfg.timer_s = s; self.timer_total = s as f32; self.timer_left = self.timer_total; self.busy = true; }
+    fn set_secs(&mut self, s: i32) { let s = s.clamp(10, 180 * 60) as u32; self.cfg.timer_s = s; self.timer_total = s as f32; self.timer_left = self.timer_total; self.busy = true; }
 
     fn settings(&mut self, b: R) {
-        let l = r(b.x, b.y, 372., 341.); self.tile(l);
+        let l = r(b.x, b.y, 372., 361.); self.tile(l);
         let rows: [(&'static str, &str, &str, bool); 8] = [
             ("s0", "Запускать вместе с Windows", "Остров появится сразу после входа", self.autostart),
             ("s1", "Прятать под край экрана", "Сам остров спрятан, пока не нужен", self.cfg.autohide),
@@ -2288,7 +2391,7 @@ impl App {
             ("s6", "Контейнер встряхиванием", "Зажми файлы и потряси мышью вбок", self.cfg.shake),
             ("s7", "Звуки", "Тихие звуки: открытие, готово, друзья", self.cfg.sounds)];
         for (i, (n, t, s, on)) in rows.into_iter().enumerate() {
-            let y = l.y + 5. + 41.6 * i as f32;
+            let y = l.y + 6. + 44. * i as f32;
             // the mouse switch only matters while the island hides
             let dim = if i == 2 && !self.cfg.autohide { 0.45 } else { 1. };
             self.g.text(t, r(l.x + 16., y + 3., 280., 20.), F::Med, 13.5, T1.a(dim), Al::L); self.g.text(s, r(l.x + 16., y + 20., 290., 17.), F::Reg, 11.5, T2.a(dim), Al::L);
@@ -2302,33 +2405,36 @@ impl App {
         self.g.text("Город для погоды", r(c.x + 16., c.y + 10., 200., 20.), F::Med, 13.5, T1, Al::L);
         self.input("city", r(c.x + 14., c.y + 40., c.w - 14. - 108., 34.), Focus::City, "Например, Лион", Some(icons::MAP_PIN));
         let a = r(c.right() - 100., c.y + 40., 86., 34.); let h = self.hit(id("cok", 0), a);
-        self.g.rrect(a, 17., T1.a(0.88 + 0.12 * h.h)); self.g.text("Готово", a, F::Semi, 13., rgb(0x15161A), Al::C); if h.click { self.set_city(); }
+        self.g.glass(a, 17., T1.a(0.88 + 0.12 * h.h), KEY); self.g.text("Готово", a, F::Semi, 13., rgb(0x15161A), Al::C); if h.click { self.set_city(); }
         if !self.cfg.city.is_empty() { let s = if self.weather.ok { format!("{}, {}", self.weather.city, deg(self.weather.temp)) } else { self.weather.err.split(": ").next().unwrap_or("").to_string() }; self.g.text(&s, r(c.right() - 176., c.y + 10., 160., 20.), F::Reg, 12., T2, Al::R); }
-        let g = r(b.x + 384., b.y + 100., 340., 76.); self.tile(g);
+        let g = r(b.x + 384., b.y + 100., 340., 118.); self.tile(g);
         self.g.text("Плотность стекла", r(g.x + 16., g.y + 10., 200., 20.), F::Med, 13.5, T1, Al::L);
         self.g.icon(icons::DROPLET, g.x + 25., g.y + 50., 15., T2, 1.8, false);
         let (v, up) = self.slider("tint", r(g.x + 46., g.y + 47., g.w - 66., 6.), self.cfg.tint, T1);
         self.g.text(&format!("{} %", (self.cfg.tint * 100.).round() as i32), r(g.right() - 76., g.y + 10., 60., 20.), F::Semi, 12.5, T2, Al::R);
         if let Some(v) = v { self.cfg.tint = v; } if up { self.acts.push(Act::Save); }
-        let k = r(b.x + 384., b.y + 188., 340., 153.); self.tile(k);
+        self.g.rect(r(g.x + 16., g.y + 71., g.w - 32., 1.), white(0.07));
+        self.g.text("Волна между вкладками", r(g.x + 16., g.y + 76., 240., 20.), F::Med, 13.5, T1, Al::L); self.g.text("Жидкое стекло при переключении", r(g.x + 16., g.y + 93., 250., 17.), F::Reg, 11.5, T2, Al::L);
+        if self.toggle("wave", g.right() - 62., g.y + 80., self.cfg.wave) { self.cfg.wave ^= true; self.acts.push(Act::Save); self.busy = true; }
+        let k = r(b.x + 384., b.y + 230., 340., 131.); self.tile(k);
         // Capsule's keys: a click on one, then the new keys (Esc — keep, Backspace — turn off)
         let blue = rgb(0x64D2FF);
-        self.g.text("Горячие клавиши", r(k.x + 18., k.y + 14., 220., 22.), F::Semi, 14., T1, Al::L);
-        self.g.text("нажми, чтобы поменять", r(k.x + 18., k.y + 36., 220., 16.), F::Reg, 11.5, T2, Al::L);
+        self.g.text("Горячие клавиши", r(k.x + 16., k.y + 10., 220., 20.), F::Med, 13.5, T1, Al::L);
+        self.g.text("нажми, чтобы поменять", r(k.x + 16., k.y + 29., 220., 16.), F::Reg, 11.5, T2, Al::L);
         for i in 0..2 {
-            let y = k.y + 72. + 36. * i as f32; let kr = r(k.x + 12., y, 112., 22.);
+            let y = k.y + 59. + 33. * i as f32; let kr = r(k.x + 16., y, 112., 24.);
             let h = self.hit(id("hk", i), kr); let on = self.catching == Some(i);
             let pulse = if on { 0.5 + 0.5 * (self.t * 5.).sin().abs() } else { 0. };
-            self.g.rrect(kr, 8., if on { blue.a(0.18 + 0.14 * pulse) } else { white(0.12 + 0.08 * h.h) });
+            self.g.glass(kr, 8., if on { blue.a(0.18 + 0.14 * pulse) } else { white(0.12 + 0.08 * h.h) }, KEY);
             if on { self.g.rline(kr, 8., blue.a(0.8), 1.2); self.busy = true; }
             let t = if on { "нажми клавиши…".to_string() } else { crate::keys::label(self.cfg.keys[i]) };
             self.g.text(&t, kr.inset(4.), F::Med, 11.5, if on { blue } else { T1 }, Al::C);
             let name = if on { "Esc — отмена · ⌫ — выключить" } else { crate::keys::NAMES[i] };
-            self.g.text(name, r(k.x + 132., y, 196., 22.), F::Reg, 12., if on { blue } else { T2 }, Al::L);
+            self.g.text(name, r(k.x + 138., y, 190., 24.), F::Reg, 12., if on { blue } else { T2 }, Al::L);
             if h.click { let a = if on { None } else { Some(i) }; self.catching = a; self.acts.push(Act::CatchKey(a)); }
         }
         // updates
-        let u = r(b.x, b.y + 353., 372., 54.); self.tile(u);
+        let u = r(b.x, b.y + 373., 372., 54.); self.tile(u);
         let blue = rgb(0x64D2FF);
         self.g.icon(icons::ARROW_DOWN, u.x + 26., u.cy(), 17., if self.upd_st == 3 { blue } else { T2 }, 1.9, false);
         let ver = env!("CARGO_PKG_VERSION");
@@ -2347,8 +2453,8 @@ impl App {
         let (lbl, on) = match self.upd_st { 3 => ("Обновить", true), 1 | 4 | 5 => ("", false), 6 => ("Ещё раз", true), _ => ("Проверить", true) };
         if on {
             let a = r(u.right() - 110., u.cy() - 15., 96., 30.); let h = self.hit(id("upd", 0), a);
-            if self.upd_st == 3 { self.g.rrect(a, 15., T1.a(0.88 + 0.12 * h.h)); self.g.text(lbl, a, F::Semi, 12.5, rgb(0x15161A), Al::C); }
-            else { self.g.rrect(a, 15., white(0.12 + 0.08 * h.h)); self.g.text(lbl, a, F::Med, 12.5, T1, Al::C); }
+            if self.upd_st == 3 { self.g.glass(a, 15., T1.a(0.88 + 0.12 * h.h), KEY); self.g.text(lbl, a, F::Semi, 12.5, rgb(0x15161A), Al::C); }
+            else { self.g.glass(a, 15., white(0.12 + 0.08 * h.h), KEY); self.g.text(lbl, a, F::Med, 12.5, T1, Al::C); }
             if h.click {
                 if self.upd_st == 3 { if let Some((_, url, sha)) = self.upd.clone() { self.upd_st = 4; self.upd_p = 0.; self.acts.push(Act::Update(url, sha)); } }
                 else { self.upd_st = 1; self.acts.push(Act::UpdCheck); }
@@ -2356,21 +2462,26 @@ impl App {
             }
         }
         // about: one row, level with the update tile
-        let o = r(b.x + 384., b.y + 353., 340., 54.); self.tile(o);
+        let o = r(b.x + 384., b.y + 373., 340., 54.); self.tile(o);
         self.g.text("Открытый проект", r(o.x + 16., o.y + 8., 150., 20.), F::Med, 13.5, T1, Al::L);
         self.g.text("код и версии на GitHub", r(o.x + 16., o.y + 27., 150., 18.), F::Reg, 11.5, T2, Al::L);
         for (i, (n, t)) in [("repo", "GitHub"), ("tips", "Подсказки")].into_iter().enumerate() {
             let a = r(o.right() - 186. + 92. * i as f32, o.cy() - 15., 84., 30.); let h = self.hit(id(n, 0), a);
-            self.g.rrect(a, 15., white(0.12 + 0.08 * h.h)); self.g.text(t, a, F::Med, 12., T1, Al::C);
+            self.g.glass(a, 15., white(0.12 + 0.08 * h.h), KEY); self.g.text(t, a, F::Med, 12., T1, Al::C);
             if h.click { if i == 0 { self.acts.push(Act::Repo); } else { self.set_open(false); self.tour_start(); } }
         }
     }
 
     /// Fills the app with made-up data and renders one state (self-check mode).
     pub fn demo_settle(&mut self) { for _ in 0..400 { let d = 0.03; for s in [&mut self.w, &mut self.h, &mut self.y, &mut self.ot, &mut self.tt, &mut self.pk, &mut self.bub, &mut self.tst, &mut self.drop_t] { s.step(d, 0.001); } } }
+    pub fn demo_mouse(&mut self, x: f32, y: f32) { self.inp.m = (x, y); self.inp.inside = true; }
     pub fn demo_media(&mut self, peek: bool) { self.peek = peek; self.inp.inside = peek; self.peak = 0.6; for i in 0..5 { self.bars[i] = [0.5, 0.95, 0.65, 0.8, 0.35][i]; } }
     pub fn demo_timer(&mut self, left: f32) { self.timer_total = 1500.; self.timer_end = Some(Instant::now() + Duration::from_secs_f32(left)); }
     pub fn demo_day(&mut self, d: (i32, u32, u32)) { self.open_day(d); }
+    /// The timer's liquid at rest where it belongs.
+    pub fn demo_still(&mut self) { self.ball.seen = 0; self.dir = 0.; let _ = self.frame(0.001); self.ball.stir = 0.; self.ball.lean = Spring::new(0., 0.86, 0.30); }
+    pub fn demo_pause(&mut self) { self.timer_left = self.timer_now(); self.timer_end = None; }
+    pub fn demo_start(&mut self) { self.timer_end = Some(Instant::now() + Duration::from_secs_f32(self.timer_left)); }
     pub fn demo_secs(&mut self, s: i32) { self.timer_end = None; self.set_secs(s); }
     pub fn demo_search(&mut self, s: &str) { self.search = s.into(); self.refilter(); }
 }

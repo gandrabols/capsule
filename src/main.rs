@@ -163,7 +163,7 @@ unsafe fn run() -> Result<()> {
         let u = ui().unwrap();
         if u.step() { continue }
         // the pointer resting at the top edge is timed closely; otherwise the mouse hook wakes us when it gets there
-        let ms = u.app.next_wake().min(if u.edge_at.is_some() { 30 } else { u32::MAX });
+        let ms = u.app.next_wake().min(if u.edge_at.is_some() { 30 } else { u32::MAX }).min(u.app.soon().unwrap_or(u32::MAX));
         MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
 }
@@ -401,6 +401,7 @@ impl Ui {
         if std::mem::take(&mut lan) { let devs = self.app.my_devices(); if devs != self.stash.devs { self.stash.devs = devs; self.st_busy = self.stash.animating(); } }
         self.edge();
         #[cfg(feature = "diag")] { static mut P: String = String::new(); let n = format!("reveal {} tucked {} open {} inside {} hid {} peek_h {:.0} yt {:.0} hit {:?}", self.app.reveal, self.app.tucked(), self.app.open, self.app.inp.inside, self.app.hidden, self.app.target_h(), self.app.target_y(), self.rect); unsafe { if P != n { diag(&n); P = n; } } }
+        if self.app.soon() == Some(0) { self.dirty = true; }
         if !(self.dirty || self.app.animating()) { return self.st_busy }
         if self.app.fully_hidden() && !self.app.animating() { self.dirty = false; return self.st_busy }
         if let Some(w) = self.app.g.wait { unsafe { WaitForSingleObjectEx(w, 60, false); } }
@@ -722,7 +723,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_RBUTTONUP => { if u.app.open { u.app.inp.m = local(u, pos(l)); u.app.inp.rclick = true; } else { u.app.set_open(true); u.app.go(Tab::Set); } u.dirty = true; }
             WM_MOUSEWHEEL => { u.app.inp.wheel += ((w.0 >> 16) & 0xffff) as i16 as f32 / 120.; u.dirty = true; }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
-            WM_SETCURSOR => { let c = match u.app.cursor { 1 => IDC_HAND, 2 => IDC_IBEAM, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } return LRESULT(1) }
+            WM_SETCURSOR => { let c = match u.app.cursor { 1 => IDC_HAND, 2 => IDC_IBEAM, 3 => IDC_SIZENS, _ => IDC_ARROW }; if let Ok(c) = LoadCursorW(None, c) { SetCursor(Some(c)); } return LRESULT(1) }
             #[cfg(feature = "diag")]
             WM_KEYDOWN if { diag(&format!("key {}", w.0)); false } => {}
             WM_KEYDOWN | WM_SYSKEYDOWN if [0x1B, 9, 0x0D, 0x25, 0x26, 0x27, 0x28, 0x24, 0x23, 0x2E].contains(&w.0) => {
